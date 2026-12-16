@@ -8,6 +8,9 @@ import { fileURLToPath } from "node:url";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_ROOT = path.resolve(HERE, "..");
 
+// 图片导出时，当前页面会话绑定的本地图片会转成 data URL 随请求提交；只给 /api/export 放宽上限。
+const EXPORT_BODY_LIMIT = 160 * 1024 * 1024;
+
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -88,7 +91,7 @@ export function createDemoServer(options = {}) {
   async function startExport(req, res) {
     let project;
     try {
-      const raw = await readBody(req, 12 * 1024 * 1024);
+      const raw = await readBody(req, EXPORT_BODY_LIMIT);
       project = JSON.parse(raw);
     } catch (error) {
       return sendJson(res, 400, { ok: false, error: `项目数据无法读取：${error.message}` });

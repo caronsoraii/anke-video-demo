@@ -1,6 +1,6 @@
 # 交接与精简工作流（新对话先读这页）
 
-> 更新：2026-12-17。现状是 M0 可运行基线；导入工单 W1、W2、W3a、W3b、W3c、W4、W4R、W7a 已通过验收与 M4 审阅。仓库已公开：<https://github.com/caronsoraii/anke-video-demo>。制作计划见 `docs/ROADMAP.md`：**真实样本已到位（骨碌碌书 88 前 12 楼，只存本机）**；W4R 已通过，**W5 经 M4 同意取消**；**W7a 本地图片绑定已完成**（按 CDN src 图片 ID 段匹配 + 手动绑定，缩略图、位置互跳；绑定只存本次页面会话，画面仍占位）；下一张 **W7b 真实图片预览与导出** → W6；一次派一张，不铺开 M1–M5。  
+> 更新：2026-12-17。现状是 M0 可运行基线；导入工单 W1、W2、W3a、W3b、W3c、W4、W4R、W7a、W7b 已通过验收与 M4 审阅。仓库已公开：<https://github.com/caronsoraii/anke-video-demo>。制作计划见 `docs/ROADMAP.md`：**真实样本已到位（骨碌碌书 88 前 12 楼，只存本机）**；W4R 已通过，**W5 经 M4 同意取消**；W7a 本地图片绑定 + **W7b 真图上屏**已完成（已绑定图片在预览与导出画真图；未绑定会被导出前检查拦下；绑定仍只存本次页面会话）；下一张 **W6 格式区间**（先按真实样本估占比；可推后）与 R1 端到端；一次派一张，不铺开 M1–M5。  
 > 给接手的助手：**默认只先读本页 + 用户这一轮的新要求**。不用通读 README、数据契约、进程长文、旧对话或全部截图；需要哪一项再用 `rg`/`read` 取那几行。本页是唯一最小上下文入口。
 
 ## 现在到哪、什么是基线
@@ -25,7 +25,7 @@
 - 用户给出 <https://www.gululu.world/book/88>。规划方把浏览器已渲染的前 12 楼 DOM 保存为 `samples/gululu-book88-floor1-12.html`（约 356 KB，**只在本机，`.gitignore` 的 `samples/` 排除，不入公开仓库**）。用户明确：只是给个例子，**不要再拉更多楼层**。
 - 真实结构：无 `article`、无 `data-floor/data-author`。楼层卡 `div[class*="ContentCard_card"][id="floorN"]`；作者 `[class*="AuthorDetails_infoWrapper"] strong`；正文在 `[class*="FloorContent_richText"]`，直接子元素为 `div[class*="RichTextParagraph_container"]`（内有一个 `<p>`，可含 `b/i/br`）与独立 `img`。段内的 `RichTextParagraph_inlineCommentNumber`（评论数字）、`RichTextParagraph_menuBtn`（菜单）是噪声；头像、书名 h1、日期、楼层标、`N条评论`按钮都不属于正文。正文图只有 `src/alt/class/loading/resize`，无 width/height。
 - 旧 `extractBlocks` 实跑：0 `article` → body 兜底 → **仅 1 个楼层（author null）**、文本 2747 字混入「目录章节…」/作者/日期/评论数字/`74条评论`；29 个 asset 里 12 个是各楼头像，正文图实为 17 张。**W4 返工 = W4R（已完成，M4 通过，见下节）。**
-- W5 经 M4 同意取消：12 层页面显示的作者名与头像全相同（王子2326），保存页无从区分；签名档/编辑记录也没见到，目录是模态层。原「默认只留作者楼层/可切全量」前提不成立，去噪已由 W4R 的站点适配吸收。**不再派发 W5；之后 W7a 已完成，下一张 W7b。**
+- W5 经 M4 同意取消：12 层页面显示的作者名与头像全相同（王子2326），保存页无从区分；签名档/编辑记录也没见到，目录是模态层。原「默认只留作者楼层/可切全量」前提不成立，去噪已由 W4R 的站点适配吸收。**不再派发 W5；之后 W7a、W7b 已完成，下一张 W6。**
 
 ## 2026-12-17 W4R 通过（骨碌碌读者页适配）
 
@@ -40,19 +40,26 @@
 - 真实样本（不入库）：界面导入前 12 楼后 `project.assets=17`（src 17 全唯一）、17 个 image 节点；17 个 imageMatchKey 全非空且唯一；模拟本地名（含 key）喂 matchImageNames → 17 matched / 0 ambiguous / 0 unmatched；正文仍 2298 字、17 占位、无噪声。
 - 过程：执行方写的 test 用带 buffer 的 setInputFiles 给 webkitdirectory，Playwright 报需传目录；规划方改为 `fs.mkdtempSync(os.tmpdir())` + 写 1×1 PNG + `setInputFiles(目录)` + `rmSync`，顶部 import os（M4 认可此必要修正）。**M4 审阅通过，无必须项。**
 
+## 2026-12-17 W7b 通过（真图上屏）
+
+- 改动：`renderer.js` `drawFrame(canvas,project,time,images=null)`（images 可为 Map 或对象）传经 drawNode；有已解码图（naturalWidth/Height>0）→ `drawImageFrame`：沿用场景/暗化/enter，等比 **contain** 在最大 1120×620 居中区域（不拉伸/不裁切），圆角 clip + 描边/阴影，小号 `图片 {{assetId}}` label 在 `Math.min(VIEW_H - 22, y + h + 30)`（永远在图底边下方，**M4 首审退回 fixed y=702 压图**，这一行已修）；无图仍走完全未改的 `drawImagePlaceholder`。`app.js`：`state.imageElements`（assetId→已解码 Image）；binding 记录加 `file`，`loadBindingImage` await `img.decode()` 成功才放 map 并 `drawNow()`（失败 toast），换图/loadProject/解绑清；`drawNow` 传 imageElements。时间线 image footer：已绑定「本地图片 · 已绑定」/未绑定仍是「占位符 · 素材未绑定」，绑/解绑后 `renderTimeline()`。导出：`#exportImageNotice` + `syncExportImageNotice`：缺 N 张→「还有 N 张图片未绑定：{{img:xxx}}…请回到左侧本地图片绑定后再导出」+ `#exportStart.disabled=true`；全绑定→「已绑定 N 张图片…」+ enabled；无图→hidden + enabled。`startExport` 开头再查 missing（不 POST），`buildExportImageData()` 用 FileReader 把 binding.file 转 dataURL；**仅本次请求** POST `JSON.stringify({...state.project, imageData})`（不写回 state.project/localStorage/下载 JSON）。`server.mjs` `EXPORT_BODY_LIMIT=160*1024*1024` 仅用于 /api/export。`render-video.mjs` 读后取 `imageData` 并 `delete project.imageData`，字体/Worker ready 后 `RenderWorker.loadImages(data)`；`export-worker.js` 建 images Map，逐项 `new Image()+decode()`（失败抛「图片 {{id}} 解码失败」），renderAt 传 images。
+- 验证：`node --check` 全部过；`npm test` **25/25**；官方（`mcp__python__run_code` subprocess + `TEMP/TMP/TMPDIR=D:\DSworkspace\.tmp-tests`）`node scripts/check-ui.mjs` **28/28**、`--import` **39/39**、`--export` **22/22**（约 152 秒，含新增 6.6s 含图短导出 + 11.6s 旧短检定导出；job JSON 有 imageData 而 localStorage 没有）。另直接 `render-video` 自造 120×60 红图 → 1280×720/198帧/6.6s，抽 4.5s 帧见红色圆角大图；方形 240×240 绿图复核 label 在图底边下方不压图。所有临时产物只在 .tmp-tests，未入库。
+- 过程：M4 首审退回 1 条（label fixed y=702 对 h≥288 图压图）；只改 renderer 那一行为 `Math.min(VIEW_H - 22, y + h + 30)`，补方形/竖图目检 + 官方三档重跑全过；**M4 复审通过，无必须项**。旧 `--import` 11 条夹具与未绑占位卡断言未改；授权改的只有原「W7a 绑定前后哈希相同」→ W7b 真实图片（drawImage spy w/h>0 + hash 变）；新增默认 3 条、export 4 条。
+- M4 非阻塞（未做）：broken 状态（decode 失败仍显示已绑定、可导出到 renderer 才报错；建议 binding.broken、exportImageStatus 把 broken 计入 missing，优先级最高）；jobs/<id>.json 导出后仍带 imageData 会累积，建议用完删/清理；160 MB 是 HTTP JSON 上限（base64 约 +33%，原始图约 120 MB 且 CDP 大消息有风险），文档注明；`readBody` 超限 `req.destroy()` 可能让前端收不到 400 文案，建议 drain+413；`JSON.stringify(project,null,2)` 大 base64 可改不缩进；旧遗留（W4/W7a 的 toast、updateActiveCard 重建等）照旧。另已知边界：`drawImageFrame` 对极小图会等比放大（1×1→620×620），这是 contain 的正常结果。
+
 ## 最小验收阶梯（由便宜到贵，跑够用就停）
 
 | 层级 | 命令/动作 | 何时用 |
 |---|---|---|
 | 0 语法/纯文档 | `node --check 改动文件.mjs` | 只动注释、文档、日志措辞时；纯文档无需测试 |
 | 1 自动单测 | `npm test`（约 0.3 秒，当前 25 条：解析/时间线/本地服务 + 6 条图片匹配） | 改 `src/core` 或 `src/server.mjs` 后必跑 |
-| 2 界面冒烟 | `npm run check:ui`（约数秒，当前 25 条断言，无截图） | 改 UI、交互、样式行为后；也可作为开工前健康检查 |
-| 2b HTML 线性化 | `node scripts/check-ui.mjs --import`（当前 36 条 = 默认 25 + 7 条通用夹具 + 4 条骨碌碌式夹具） | 改 `src/core/html-blocks.js` 或 HTML 导入接线后；真实样本（前 12 楼本机）已核对 |
-| 3 真实短导出 | `npm run check:export`（当前 18 条，含 1280×720/11.6s 真导出、回放、下载与自清理） | 改 `renderer.js`、Canvas 美术、导出流程后 |
+| 2 界面冒烟 | `npm run check:ui`（约数秒，当前 28 条断言，无截图） | 改 UI、交互、样式行为后；也可作为开工前健康检查 |
+| 2b HTML 线性化 | `node scripts/check-ui.mjs --import`（当前 39 条 = 默认 28 + 7 条通用夹具 + 4 条骨碌碌式夹具） | 改 `src/core/html-blocks.js` 或 HTML 导入接线后；真实样本（前 12 楼本机）已核对 |
+| 3 真实短导出 | `npm run check:export`（当前 22 条，含 1280×720/11.6s 真导出与新增 6.6s 含图短导出、回放、下载与自清理，约 152 秒） | 改 `renderer.js`、Canvas 美术、导出流程后 |
 | 4 人工看图/成片 | 只截**一张**改动后画面；成片只抽受影响的关键帧或一张精简总览 | 仅在视觉确需人判时；不要把每张 1080p 图都 read 进上下文 |
 | 5 全片重渲染 | `npm run export:demo`（本机约 105 秒，输出约 40 条进度） | 只在要更新最终 1080p 交付时；中间别反复全渲染 |
 
-`check:ui`/`check:export` 自己起临时回环端口和独立浏览器，同目录导出物若新增会自动清理，不依赖也不动正在运行的 4316 服务。拒绝用一次性巨型内联 Playwright 脚本验收；先扩展或复用 `scripts/check-ui.mjs`（保持短、只断言关键事实）。
+`check:ui`/`check:export` 自己起临时回环端口和独立浏览器，同目录导出物若新增会自动清理，不依赖也不动正在运行的 4316 服务。拒绝用一次性巨型内联 Playwright 脚本验收；先扩展或复用 `scripts/check-ui.mjs`（保持短、只断言关键事实）。**测试环境（W7b 实测）**：直接在 DSH sandbox 跑 chromium.launch 会 `spawn EPERM`，但在 `mcp__python__run_code` 的 Python subprocess 里把 `TEMP/TMP/TMPDIR` 指到 `D:\DSworkspace\.tmp-tests`（工作区可写）后，官方整脚本可跑；`--export` 约 150 秒，用 Popen 写日志再轮询，避免 MCP 请求超时。
 
 ## 默认工作循环（一轮只做一小片）
 
@@ -108,7 +115,7 @@ W1–W4 已用两轮只读探测（子代理 `deepseek-official/deepseek-flash`�
 - [ ] 下次真要改某个大函数时，再顺手把该函数抽成逻辑段/导出可测小函数；不要为“看起来整齐”全量拆文件或大改架构。
 - [ ] 若某条验收开始反复人工看，就只给 `scripts/check-ui.mjs` 加一条断言，比截图便宜。
 - [ ] 如果用户要新功能：先确认是否值得放弃/延后哪项，先做最短垂直切片，再按上面的阶梯验证；不默认恢复“大而全里程碑冲刺”。
-- [x] 导入方向已立项并重审：工单在 `docs/WORK-ORDERS.md`；W1、W2、W3a、W3b、W3c、W4、W4R、W7a 已完成；W5 经 M4 同意取消。下一张 **W7b 真实图片预览与导出**（验收须含真实短导出 + 导出前检查绑定状态/提示）→ W6（W8/W9 在 R2 后按需）；仍一次一张、等用户点名。
+- [x] 导入方向已立项并重审：工单在 `docs/WORK-ORDERS.md`；W1、W2、W3a、W3b、W3c、W4、W4R、W7a、W7b 已完成；W5 经 M4 同意取消。下一张 **W6 格式区间**（先估真实样本占比，可推后）与 R1 端到端验收（W8/W9 在 R2 后按需）；仍一次一张、等用户点名。
 - [ ] W1 审阅非阻塞建议（未做，待点名）：成功提示标题兜底、读文件错误文案区分、坏节点校验与回滚、12 MB 配额说明、跨项目 `selectedId` 回落断言、自动保存改轮询。
 - [ ] W2 审阅非阻塞建议（未做）：UTF-16 BOM 友好解码；UTF-8 分支也检查纯 ASCII 二进制。不要删 `\uFFFD` 内容检查（能抓纯中文 UTF-16LE）；「无法识别这份文件的编码」分支保留用于运行环境不支持 gb18030 的情形。
 - [x] W3c 已收口 W3a/W3b 三条非阻塞欠账：`{{img:000}}` 口径（001–999 才算 image）、时间线 image 卡标题/footer、用 `ctx.fillText` 捕获断言占位卡文案。仍未纳入：image 的 3.2 秒 / onScreen / `KIND_LABELS.image` 断言、占位卡 `drawSceneTag`。右栏只读断言已通过。
@@ -116,7 +123,8 @@ W1–W4 已用两轮只读探测（子代理 `deepseek-official/deepseek-flash`�
 - [ ] W4 审阅非阻塞（未做）：`toDimension` 的空串/空白口径改 `null`；跳过的 `article` 自身/在 nav、footer 内及是否保留楼层元信息；`origin.offset` 用 `indexOf`（W7 前修）；孤儿 floor 不发 assets；嵌套 article 去重；重复 `data-floor` 的区间；HTML `handleFile` 分支缺持久断言；20 MB 解析耗时与 localStorage 配额提示。data URI 匹配口径已知不适用骨碌碌 CDN src（见下）。
 - [ ] W4R 审阅非阻塞（未做）：站点适配规则目前硬编码进 `html-blocks.js` 的 `isSkipped` / `extractBlocks`，以后站点多了再集中（现在不重构）；`id` 不匹配 `floorN`（如 `floor-7`/`post-7`）的卡片会被过滤后静默走 body 兜底吞噪声，以后考虑可感知提示或明确失败；作者 `author` 在骨碌碌是「书籍作者」（12 层全同）不是楼层作者，下游不要当楼层作者用。
 - [x] W7a 已按 M4 建议的匹配口径完成：按 src 图片 ID 段在本地文件名子串匹配（恰 1 个才绑定）+ 手动绑定兜底；真实样本 17 key 全唯一。原「src basename 匹配 + 内容哈希去重」已废弃（CDN URL 含 `~`/`:`、另存改名、压缩 webp 字节不同）。
-- [ ] W7a 审阅非阻塞（未做）：(1) `handleImageFolderChange` 的 toast 在 `project.assets` 为空（TXT/手动拆解含 `{{img:001}}`）时显示「0 张可手动选择」，其实 image 节点可手动绑——manual 应用「image 节点数−已绑定数」；(2) `updateActiveCard` 里每次全量 `renderImageBindings()`（播放时最多约 0.4 次/秒）会重建 17 行 innerHTML/blob 缩略图、打断 hover/键盘焦点，建议拆成只在绑定/项目变化时全量渲染、updateActiveCard 只切 `is-active`；(3) check-ui 的 `fs.rmSync(bindingFolder)` 在断言前就删目录，依赖 Chrome 已读入内存（当前实跑通过），建议移到断言后或 try/finally；(4) `check:export` 沙箱未复跑，有权限环境补；(5) 子串匹配固有边界：互为子串的 key 或 6 字符短 key 可误配，真实 key 36–40 字符概率极低，已记 DATA-CONTRACT；(6) 会话级绑定不持久——W7b 必须把「导出前检查未绑定并给可读提示」写进验收；(7) revealSource 滚动按 `\n`×lineHeight 估算，自动换行会略偏（工单只要求附近，够用）；(8) W4 起遗留照旧。
+- [ ] W7a 审阅非阻塞（未做）：(1) `handleImageFolderChange` 的 toast 在 `project.assets` 为空（TXT/手动拆解含 `{{img:001}}`）时显示「0 张可手动选择」，其实 image 节点可手动绑——manual 应用「image 节点数−已绑定数」；(2) `updateActiveCard` 里每次全量 `renderImageBindings()`（播放时最多约 0.4 次/秒）会重建 17 行 innerHTML/blob 缩略图、打断 hover/键盘焦点，建议拆成只在绑定/项目变化时全量渲染、updateActiveCard 只切 `is-active`；(3) check-ui 的 `fs.rmSync(bindingFolder)` 在断言前就删目录，依赖 Chrome 已读入内存（当前实跑通过），建议移到断言后或 try/finally；(4) check:export 已在 W7b 期间补跑通过；(5) 子串匹配固有边界：互为子串的 key 或 6 字符短 key 可误配，真实 key 36–40 字符概率极低，已记 DATA-CONTRACT；(6) 会话级绑定不持久——W7b 已把「导出前检查未绑定并给可读提示」写进验收并实现；(7) revealSource 滚动按 `\n`×lineHeight 估算，自动换行会略偏（工单只要求附近，够用）；(8) W4 起遗留照旧。
+- [ ] W7b 审阅非阻塞（未做）：broken 状态（预览 decode 失败 toast 但 binding 留存→UI 显示已绑定/占位卡且可点导出，到 renderer 才报错；建议 binding.broken、exportImageStatus 把 broken 计入 missing，或 decode 失败即 unbind——优先级最高）；jobs/<id>.json 导出完成后仍带 imageData base64，会累积，建议用完删/清理；160 MB 是 HTTP JSON 上限（base64 约 +33%，约原始图 120 MB，CDP 大消息有风险），文档注明；readBody 超限 req.destroy 可能前端收不到 400 文案，建议 drain+413；大 base64 JSON.stringify 可改不缩进；极小图 contain 会放大是已知边界。W4/W7a 其它遗留照旧。
 - [ ] R1 风险：W4 的 HTML 分支上限 20 MB，`source.text` 全文进项目 JSON；自动保存可能触 localStorage 配额（界面有提示但用户未必注意），R2 与坏节点校验一并处理。
 
 ## 新对话可直接这样说

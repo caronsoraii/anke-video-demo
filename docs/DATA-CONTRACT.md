@@ -49,7 +49,7 @@
 | `checkRoll` | 数值骰带阈值说明，例：`1d100：57+15=72（高于60…）` | 背景、表情、时长；骰值、加值、总值、阈值关系只读且固定保留 |
 | `valueRoll` | 数值骰，没有阈值说明 | 同上，仅展示记录值 |
 | `aside` | 作者手记、场外碎碎念；默认不参与骰点识别 | 文案、时长、是否上屏；默认 `onScreen: false` |
-| `image` | 图片占位符；独占一行的 `{{img:NNN}}`（仅 001–999）解析而来，`assetId` 对应编号 | 只读编号/无字幕字段；W7a 可在当前页面会话绑定本地图片（缩略图/状态/手动兜底），画面仍占位卡 |
+| `image` | 图片占位符；独占一行的 `{{img:NNN}}`（仅 001–999）解析而来，`assetId` 对应编号 | 只读编号/无字幕字段；W7a 可在当前页面会话绑定本地图片（缩略图/状态/手动兜底）；W7b 起已绑定图在预览/导出画真图，未绑定仍占位卡 |
 
 常用字段：
 
@@ -80,7 +80,7 @@
 - `sceneName` 是可读场景签。切换“画面场景”时，会把签改成所选内置背景的名称，原文 `raw` 不变。
 - `speakerId` 为 `niangao` 或 `xiaodeng` 时才绑定演示立绘；其它说话人保留名牌，不伪造立绘素材。M0 的默认角色是原创橘猫邮差年糕和纸灯小灯。
 - 骰点镜头不提供 `onScreen` 开关；界面把其进入成片视为固定。手记、普通叙事、对白可以通过开关从时间线暂时略过，仍保留在项目里。
-- `image` 节点保留 `raw/sourceStart/sourceEnd`，`text` 为 `""`，`assetId` 是 `001`–`999` 的字符串；自动时长 3.2 秒。`{{img:000}}` 与行内占位不生成节点、按普通文本保留；W7a 后可在当前页面会话绑定本地图片（绑定不进项目 JSON），W7a 的画面仍是占位卡。
+- `image` 节点保留 `raw/sourceStart/sourceEnd`，`text` 为 `""`，`assetId` 是 `001`–`999` 的字符串；自动时长 3.2 秒。`{{img:000}}` 与行内占位不生成节点、按普通文本保留；W7a 后可在当前页面会话绑定本地图片（绑定不进项目 JSON）；W7b 起绑定成功且解码完成则预览/导出画真图，未绑定仍占位卡。
 
 ## 4. `roll`：只读证据的结构
 
@@ -126,7 +126,7 @@
 → total
 ```
 
-`src/web/renderer.js` 的 `drawFrame(canvas, project, time)` 是唯一画面入口；预览和导出均调用它，所以改一条字段、换皮肤、拖动时间线、导出的帧一致。动画的随机感来自时钟与固定种子函数 `seeded(i)`，它只布置雨线/光斑/滚动装饰，不写任何故事数字。
+`src/web/renderer.js` 的 `drawFrame(canvas, project, time, images = null)` 是唯一画面入口；预览和导出均调用它，所以改一条字段、换皮肤、拖动时间线、导出的帧一致。**W7b**：第 4 参 images 可选，是 assetId→已解码 HTML Image 的 Map 或对象；缺省、没有该 assetId 或图未就绪时走原占位卡；有效图按原比例 contain 在最大 1120×620 的居中区域（圆角+描边+阴影，底部在图外小号「图片 {{assetId}}」）。预览传 `state.imageElements`，导出 worker 传预载解码的 images Map；images 不进项目 JSON。动画的随机感来自时钟与固定种子函数 `seeded(i)`，它只布置雨线/光斑/滚动装饰，不写任何故事数字。
 
 ## 6. 演示版文法与不支持项
 
@@ -146,11 +146,13 @@ M0 明确不做/不保证：
 - 不做语义模型分类、不调用图像/语音模型、不抓取论坛。未提供图片/音乐：四幅场景和两位角色是本项目用 Canvas 路径画的原创演示资产；默认成片是静音画面。
 - 这不是完整制作器的验收；它是按批准范围先做出的一条可实际运行、可修改、可回放的 M0 味觉样片。
 
-## 7. 导入扩展的当前实现（W1–W4R、W7a，2026-12-17）
+## 7. 导入扩展的当前实现（W1–W4R、W7a、W7b，2026-12-17）
 
 - 已能读回 `dice-reel.project/0.1` 项目 JSON；`.txt/.md` 文本按 UTF-8（失败再 GBK/GB18030）导入，2 MB 上限，非文本拒绝且不改当前项目；`.html/.htm` 单文件网页上限 20 MB，经 `DOMParser` → `extractBlocks` → `linearize` 后把文本交给原来的拆解流程，不下载远程图片、不抓网页。
 - `src/core/html-blocks.js` 的 `extractBlocks(doc)` 返回 `{ blocks, floors }`，`linearize(blocks, floors)` 返回 `{ text, assets, floors }`。W4R（2026-12-17，M4 通过）后：先认骨碌碌楼层卡 `[class*="ContentCard_card"][id="floorN"]`（index=楼层号，author=`[class*="AuthorDetails_infoWrapper"] strong`），只从 `[class*="FloorContent_richText"]` 正文根取块，并跳过 `RichTextParagraph_inlineCommentNumber` 与 `RichTextParagraph_menuBtn`；没有卡片时仍走 `article`（`data-floor`/`data-author`）→ `body` 兜底，跳过 nav/footer/script/style/signature 等，`<br>` 保留为换行。真实前 12 楼样本核对：12 层、作者均王子2326、17 张正文图（无头像）、2298 字、17 个占位。**注意：这里的 `author` 是页面上显示的书籍作者，不是楼层作者语义。**
 - **W7a 的 `project.assets`**：数组元素 `{ id, src, alt, width, height }`，按 image 节点出现顺序/`assetId` 对应。`id` 是 `001`–`999` 字符串；`src`/`alt` 从 HTML 导入的 `linearize(...).assets` 取（没有就 `""`），`width`/`height` 没有就 `null`。旧项目缺这个字段时 `normalizeProject` 补 `[]`。`assets` 可为空，不是渲染必需。floor/author 与其它线性化信息仍不进项目 JSON；`source.floors`、`source.marks` 不是当前字段。
-- **图片绑定只在当前页面会话**：`state.imageBindings` 是内存 Map（assetId→{name,size,type,url}），**不进 project JSON / localStorage**；`loadProject`、刷新后清空并 revoke 旧 blob URL，需重选。W7a 用 `imageMatchKey(src)` 取 pathname 末段去 `~` 后、去扩展名、小写（长度须 ≥6，否则 null）为键；`matchImageNames` 与本地文件名做不区分大小写的**子串**匹配：恰 1 个才自动绑定，多候选算 ambiguous 不猜，0 个 unmatched；手动选图兜底。不下载远程 src，不算内容哈希。已知边界：互为子串的两个 key 或 6 字符的短 key 可能误配；真实样本 key 长 36–40、17 个全唯一，概率极低。`renderer` 在 W7a 仍画占位卡，真实图片上屏属 W7b。
+- **图片绑定只在当前页面会话**：`state.imageBindings` 是内存 Map（W7b 后每条 `{name,size,type,url,file}`，file 是 File/Blob），**不进 project JSON / localStorage**；`loadProject`、刷新后清空并 revoke 旧 blob URL，需重选。W7a 用 `imageMatchKey(src)` 取 pathname 末段去 `~` 后、去扩展名、小写（长度须 ≥6，否则 null）为键；`matchImageNames` 与本地文件名做不区分大小写的**子串**匹配：恰 1 个才自动绑定，多候选算 ambiguous 不猜，0 个 unmatched；手动选图兜底。不下载远程 src，不算内容哈希。已知边界：互为子串的两个 key 或 6 字符的短 key 可能误配；真实样本 key 长 36–40、17 个全唯一，概率极低。W7b 后 `state.imageElements`（assetId→已解码 HTMLImageElement）也是会话内存；时间线卡 footer 已绑定显示「本地图片 · 已绑定」，未绑定仍是「占位符 · 素材未绑定」。
+- **W7b 的临时导出字段 `imageData`（不是项目 schema）**：开始导出前必须检查每个 image 节点都有绑定；缺 N 张则 `#exportStart.disabled` 且 `#exportImageNotice` 显示「还有 N 张图片未绑定…」并带编号，`startExport` 再查一次（不发请求）。全绑定时按钮可用并显示「已绑定 N 张图片」。导出时前端用 FileReader 把当前会话绑定的 file 逐个读成 dataURL，POST body 为 `{ ...state.project, imageData: { "001": "data:image/png;base64,...", ... } }`；**imageData 只随这次导出请求存在，不写 state.project、快照、localStorage 或下载的 JSON**。server 将它写进 `exports/jobs/<id>.json` 供 `scripts/render-video.mjs` 读取；render-video 取出并 `delete project.imageData` 后调 `RenderWorker.loadImages(imageData)` 预解码（失败抛出「图片 {{id}} 解码失败」），再逐帧 `drawFrame(canvas, project, time, images)`。`/api/export` 的 HTTP body 上限从 12 MB 提到 **160 MB**（仅此 endpoint，base64 约 +33%；图片总量过大时给可读错误）；无 imageData 的旧 CLI 导出仍按占位卡/合法项目绘制。`imageData` 不应被当作持久字段、W8/W9 也不要依赖它的项目内存在。
+- W7b 已知边界（非阻塞）：极小图会被 contain 放大到最大区域（正常）；预览 `img.decode()` 失败会 toast 但 binding 仍保留，导出要到渲染器解 dataURL 时才失败（改进见 HANDOFF）；导出结束后 `jobs/<id>.json` 仍带 imageData，可能累积（改进见 HANDOFF）。
 - W5 经 M4 同意取消；W6 的 `source.marks[]` 格式区间尚未落地，不要把它当成现在可用的 schema。
 - 当前 HTML 导入后 `source.format` 仍是普通项目的 `plain-text`；这份契约的其余字段与不变量不变。

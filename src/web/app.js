@@ -42,6 +42,7 @@ const state = {
   exportTimer: 0,
   exportBusy: false,
   imageBindings: new Map(),
+  imageElements: new Map(),
   bindingTargetId: null
 };
 
@@ -146,6 +147,7 @@ function loadProject(project, { preserveHistory = false } = {}) {
     if (binding?.url) URL.revokeObjectURL(binding.url);
   }
   state.imageBindings.clear();
+  state.imageElements.clear();
   state.bindingTargetId = null;
   state.project = normalizeProject(project);
   state.timeline = deriveTimeline(state.project);
@@ -203,7 +205,27 @@ function formatFileSize(bytes) {
 function bindImageFile(id, file) {
   const previous = state.imageBindings.get(id);
   if (previous?.url) URL.revokeObjectURL(previous.url);
-  state.imageBindings.set(id, { name: file.name, size: file.size, type: file.type, url: URL.createObjectURL(file) });
+  state.imageElements.delete(id);
+  const binding = { name: file.name, size: file.size, type: file.type, url: URL.createObjectURL(file), file };
+  state.imageBindings.set(id, binding);
+  void loadBindingImage(id, binding);
+}
+
+async function loadBindingImage(id, binding) {
+  const img = new Image();
+  img.src = binding.url;
+  try {
+    await img.decode();
+  } catch {
+    if (state.imageBindings.get(id) === binding) {
+      toast("这张图片无法显示，请换一张", "warn");
+      drawNow();
+    }
+    return;
+  }
+  if (state.imageBindings.get(id) !== binding) return;
+  state.imageElements.set(id, img);
+  drawNow();
 }
 
 function renderImageBindings() {
@@ -259,6 +281,7 @@ function handleImageFolderChange(event) {
   }
   renderImageBindings();
   renderInspector();
+  renderTimeline();
   const manual = ambiguous.length + unmatched.length;
   const ambiguousNote = ambiguous.length ? `（其中 ${ambiguous.length} 张文件名有歧义）` : "";
   if (bound === 0) {
@@ -287,6 +310,7 @@ function handleImageManualChange(event) {
   bindImageFile(id, file);
   renderImageBindings();
   renderInspector();
+  renderTimeline();
   toast(`已为图片 {{${id}}} 绑定 ${file.name}。`, "success");
 }
 
@@ -406,7 +430,9 @@ function renderTimeline() {
         : node.kind === "dialogue"
           ? `${node.speaker || "画外音"} · 原句对白`
           : node.kind === "image"
-            ? "占位符 · 素材未绑定"
+            ? state.imageBindings.get(node.assetId)
+              ? "本地图片 · 已绑定"
+              : "占位符 · 素材未绑定"
             : "原文叙事";
     parts.push(`<button type="button" role="listitem" class="shot-card kind-${shot.kind}" data-shot-id="${esc(shot.id)}" style="width:${cardWidth(shot.duration)}px" title="${esc(title)}" aria-label="${esc(`${KIND_LABELS[shot.kind]}：${title}，${shot.duration.toFixed(1)} 秒`)}">
       <span class="sc-top"><span>${String(index).padStart(2, "0")}</span><span class="sc-kind">${esc(KIND_LABELS[shot.kind])}</span></span>
@@ -450,7 +476,7 @@ function updateActiveCard() {
 }
 
 function drawNow() {
-  drawFrame(canvas, state.project, state.time);
+  drawFrame(canvas, state.project, state.time, state.imageElements);
 }
 
 function updateTransport() {
@@ -991,6 +1017,32 @@ function showExportPanel(name) {
   }
 }
 
+function exportImageStatus() {
+  const imageNodes = state.project.nodes.filter((n) => n.kind === "image");
+  const missing = imageNodes.filter((n) => !state.imageBindings.get(n.assetId));
+  return { imageNodes, missing };
+}
+
+function syncExportImageNotice() {
+  const notice = $("#exportImageNotice");
+  const start = $("#exportStart");
+  const { imageNodes, missing } = exportImageStatus();
+  if (missing.length > 0) {
+    notice.hidden = false;
+    notice.textContent = `还有 ${missing.length} 张图片未绑定：${missing.map((n) => `{{img:${n.assetId}}}`).join("、")}。请回到左侧本地图片绑定后再导出。`;
+    start.disabled = true;
+  } else if (imageNodes.length > 0) {
+    notice.hidden = false;
+    notice.textContent = `已绑定 ${imageNodes.length} 张图片，会随本次导出一起绘制。`;
+    start.disabled = false;
+  } else {
+    notice.hidden = true;
+    notice.textContent = "";
+    start.disabled = false;
+  }
+  return missing;
+}
+
 function openExportModal() {
   pausePlayback();
   state.exportBusy = false;
@@ -1006,7 +1058,7 @@ function openExportModal() {
   $("#exportVideo").load?.();
   showExportPanel("intro");
   $("#exportModal").hidden = false;
-  $("#exportStart").disabled = false;
+  syncExportImageNotice();
   $("#exportClose").disabled = false;
   window.setTimeout(() => $("#exportStart").focus(), 60);
 }
@@ -1071,8 +1123,41 @@ async function pollExport(jobId) {
   }
 }
 
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error || new Error("读取失败"));
+    reader.readAsDataURL(file);
+  });
+}
+
+/** 只在本次导出请求里临时携带绑定图片的 data URL，不写回项目、快照或本地存储。 */
+async function buildExportImageData() {
+  const data = {};
+  for (const node of state.project.nodes) {
+    if (node.kind !== "image") continue;
+    const id = node.assetId;
+    if (Object.prototype.hasOwnProperty.call(data, id)) continue;
+    const binding = state.imageBindings.get(id);
+    if (!binding?.file) throw new Error(`图片 {{${id}}} 没有可读取的本地文件，请回到左侧本地图片绑定重新选择。`);
+    try {
+      data[id] = await readFileAsDataUrl(binding.file);
+    } catch (error) {
+      throw new Error(`图片 {{${id}}} 的本地文件读取失败：${error?.message || "请重新选择这张图片"}。`);
+    }
+  }
+  return data;
+}
+
 async function startExport() {
   if (state.exportBusy) return;
+  const { missing } = exportImageStatus();
+  if (missing.length > 0) {
+    syncExportImageNotice();
+    toast(`还有 ${missing.length} 张图片未绑定（${missing.map((n) => `{{img:${n.assetId}}}`).join("、")}），请回到左侧本地图片绑定后再导出。`, "warn");
+    return;
+  }
   state.exportBusy = true;
   const width = Number($("#exportWidth").value) === 1280 ? 1280 : 1920;
   const height = Math.round((width * 9) / 16);
@@ -1085,13 +1170,20 @@ async function startExport() {
   $("#exportStatusLine").textContent = "正在启动本机渲染器……";
   showExportPanel("progress");
   try {
-    const response = await fetch("/api/export", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(state.project) });
+    const hasImages = state.project.nodes.some((n) => n.kind === "image");
+    if (hasImages) $("#exportStatusLine").textContent = "正在读取本地图片……";
+    const imageData = await buildExportImageData();
+    if (hasImages) $("#exportStatusLine").textContent = "正在启动本机渲染器……";
+    const response = await fetch("/api/export", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...state.project, imageData }) });
     const data = await response.json();
     if (!response.ok || !data.ok) throw new Error(data.error || "导出请求没有被接受");
     state.exportJobId = data.job.id;
     state.exportTimer = window.setTimeout(() => pollExport(state.exportJobId), 450);
   } catch (error) {
-    exportFail(`导出没有启动：${error.message}`);
+    const message = /提交的数据过大/.test(error.message || "")
+      ? "含图片的导出数据过大，请压缩或换用更小的图片后再试。"
+      : error.message;
+    exportFail(`导出没有启动：${message}`);
   }
 }
 
@@ -1187,8 +1279,11 @@ function bindEvents() {
       if (!binding) return;
       if (binding.url) URL.revokeObjectURL(binding.url);
       state.imageBindings.delete(assetId);
+      state.imageElements.delete(assetId);
       renderImageBindings();
       renderInspector();
+      renderTimeline();
+      drawNow();
       toast(`已清除图片 {{${assetId}}} 的本地绑定。`, "info");
     }
   });

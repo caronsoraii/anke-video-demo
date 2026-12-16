@@ -30,7 +30,7 @@ import { drawScene } from "./art/scenes.js";
  * 骰幕的统一确定性画面函数。
  * 预览与导出使用同一入口；故事值只来自 project.nodes[].roll，本文件不掷骰。
  */
-export function drawFrame(canvas, project, time) {
+export function drawFrame(canvas, project, time, images = null) {
   const ctx = canvas.getContext("2d");
   const width = canvas.width;
   const height = canvas.height;
@@ -44,7 +44,7 @@ export function drawFrame(canvas, project, time) {
   const node = shot.nodeId ? project.nodes.find((n) => n.id === shot.nodeId) : null;
 
   if (shot.kind === "titleCard") drawTitle(ctx, project, local, shot.duration, style);
-  else if (node) drawNode(ctx, project, node, local, shot, style);
+  else if (node) drawNode(ctx, project, node, local, shot, style, images);
   else drawEmpty(ctx);
 
   // 纸面颗粒使用固定种子，不是随机粒子，不影响骰值。
@@ -724,6 +724,43 @@ function drawImagePlaceholder(ctx, project, node, lt, duration) {
   ctx.lineTo(VIEW_W / 2 + 62, y + 190);
   ctx.stroke();
   label(ctx, `素材尚未绑定 · 原文第 ${node.line} 行`, VIEW_W / 2, y + 238, { size: 25, weight: 500, color: style === "collage" ? "#42606a" : "rgba(255,239,215,.82)", align: "center", tracking: 1.4 });
+  ctx.restore();
+}
+
+/** 已绑定本地图片：沿用皮肤底图、暗化与进入动画，按原比例完整放进 1120×620 的居中区域，不拉伸、不裁切。 */
+function drawImageFrame(ctx, project, node, lt, duration, img, style) {
+  drawScene(ctx, node.scene, lt, style);
+  const enter = 0.84 + 0.16 * easeOut(clamp(lt / Math.min(0.35, Math.max(0.05, duration * 0.25))));
+  ctx.save();
+  ctx.globalAlpha *= enter;
+  ctx.fillStyle = style === "collage" ? "rgba(24,34,38,.3)" : "rgba(4,12,19,.38)";
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  const maxW = 1120;
+  const maxH = 620;
+  const scale = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight);
+  const w = Math.max(1, img.naturalWidth * scale);
+  const h = Math.max(1, img.naturalHeight * scale);
+  const x = (VIEW_W - w) / 2;
+  const y = (VIEW_H - h) / 2;
+  const radius = style === "collage" ? 12 : 26;
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,.4)";
+  ctx.shadowBlur = 34;
+  ctx.shadowOffsetY = 14;
+  ctx.fillStyle = style === "collage" ? "rgba(250,242,226,.95)" : "rgba(11,34,48,.94)";
+  roundRect(ctx, x, y, w, h, radius);
+  ctx.fill();
+  ctx.restore();
+  ctx.save();
+  roundRect(ctx, x, y, w, h, radius);
+  ctx.clip();
+  ctx.drawImage(img, x, y, w, h);
+  ctx.restore();
+  ctx.strokeStyle = style === "collage" ? "rgba(34,62,71,.42)" : "rgba(255,222,176,.3)";
+  ctx.lineWidth = style === "collage" ? 2 : 1.5;
+  roundRect(ctx, x, y, w, h, radius);
+  ctx.stroke();
+  label(ctx, `图片 {{${node.assetId}}}`, VIEW_W / 2, Math.min(VIEW_H - 22, y + h + 30), { size: 18, weight: 500, color: style === "collage" ? "rgba(22,51,62,.72)" : "rgba(255,239,215,.72)", align: "center", tracking: 1 });
   ctx.restore();
 }
 
@@ -1442,14 +1479,18 @@ function drawCheck(ctx, project, node, lt, duration, style) {
   ctx.restore();
 }
 
-function drawNode(ctx, project, node, lt, shot, style) {
+function drawNode(ctx, project, node, lt, shot, style, images = null) {
   const duration = shot.duration;
   if (node.kind === "aside") drawAside(ctx, project, node, lt, duration);
   else if (node.kind === "narrative") drawNarrative(ctx, project, node, lt, duration, style);
   else if (node.kind === "dialogue") drawDialogue(ctx, project, node, lt, duration, style);
   else if (node.kind === "choiceRoll") drawChoice(ctx, project, node, lt, duration, style);
   else if (node.kind === "checkRoll" || node.kind === "valueRoll") drawCheck(ctx, project, node, lt, duration, style);
-  else if (node.kind === "image") drawImagePlaceholder(ctx, project, node, lt, duration);
+  else if (node.kind === "image") {
+    const img = images?.get ? images.get(node.assetId) : images?.[node.assetId];
+    if (img && img.naturalWidth > 0 && img.naturalHeight > 0) drawImageFrame(ctx, project, node, lt, duration, img, style);
+    else drawImagePlaceholder(ctx, project, node, lt, duration);
+  }
   else drawEmpty(ctx);
 }
 

@@ -15,6 +15,8 @@ if (!chrome) throw new Error("找不到用于界面回归的 Chrome 或 Edge");
 const exportsDir = path.join(root, "exports");
 const jobsDir = path.join(exportsDir, "jobs");
 const sweep = (dir) => new Set(fs.existsSync(dir) ? fs.readdirSync(dir) : []);
+// 自制 1×1 合法 PNG：只用于自检绑定，不读取 samples/ 的真实样本。
+const SELF_MADE_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP43+AAAARBAcAM0e2RAAAAAElFTkSuQmCC", "base64");
 const oldExports = sweep(exportsDir);
 const oldJobs = sweep(jobsDir);
 const server = createDemoServer({ root });
@@ -99,6 +101,59 @@ try {
     const href = await page.locator("#exportDownload").getAttribute("href");
     const response = await fetch(origin + href);
     await ok("界面真实导出1280×720短片并可回放下载", info.width === 1280 && info.height === 720 && info.ready >= 1 && Math.abs(info.duration - 11.6) < 0.4 && response.ok && response.headers.get("content-type").includes("video/mp4"));
+    await page.click("#exportAgain");
+
+    // W7b 含真实图片的短导出：自制 1×1 PNG 只在当前页面会话绑定，经本次请求临时提交。
+    await page.locator("#sourceInput").fill("# 图片导出\n\n{{img:001}}");
+    await page.click("#parseButton");
+    await page.waitForTimeout(500);
+    await page.click("#exportButton");
+    await page.waitForSelector("#exportModal:not([hidden])");
+    await ok("W7b 图片短导出未绑定时被拦下并提示编号",
+      (await page.title()).includes("图片导出") &&
+      Math.abs((await totalSeconds()) - 6.6) < 0.15 &&
+      (await page.locator("#exportStart").isDisabled()) &&
+      (await page.locator("#exportImageNotice").innerText()).includes("1 张图片未绑定") &&
+      (await page.locator("#exportImageNotice").innerText()).includes("{{img:001}}"));
+    await page.click("#exportCancel");
+    await page.waitForSelector("#exportModal", { state: "hidden" });
+    const [imageChooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.locator('#imageBindList [data-action="bind-image"]').first().click()
+    ]);
+    await imageChooser.setFiles({ name: "导出图片.png", mimeType: "image/png", buffer: SELF_MADE_PNG });
+    await page.waitForTimeout(700);
+    await page.click("#exportButton");
+    await page.waitForSelector("#exportModal:not([hidden])");
+    await ok("W7b 绑定本地图片后导出按钮可用",
+      !(await page.locator("#exportStart").isDisabled()) &&
+      (await page.locator("#exportImageNotice").innerText()).includes("已绑定 1 张图片"));
+    await page.locator("#exportWidth").selectOption("1280");
+    await page.click("#exportStart");
+    await page.waitForSelector("#exportDone:not([hidden])", { timeout: 150000 });
+    const imageInfo = await page.locator("#exportVideo").evaluate((video) => new Promise((resolve, reject) => {
+      const done = () => resolve({ width: video.videoWidth, height: video.videoHeight, duration: video.duration, ready: video.readyState });
+      video.addEventListener("loadedmetadata", done, { once: true });
+      video.addEventListener("error", () => reject(new Error("图片成片预览加载失败")), { once: true });
+      if (video.readyState >= 1) done();
+      else video.load();
+    }));
+    await ok("W7b 含本地图片的 1280×720 短导出可回放",
+      imageInfo.width === 1280 && imageInfo.height === 720 && imageInfo.ready >= 1 && Math.abs(imageInfo.duration - 6.6) < 0.4);
+    const newJobNames = [...sweep(jobsDir)].filter((name) => !oldJobs.has(name) && name.endsWith(".json"));
+    const latestJob = newJobNames
+      .map((name) => ({ name, mtime: fs.statSync(path.join(jobsDir, name)).mtimeMs }))
+      .sort((a, b) => b.mtime - a.mtime)[0];
+    const exportedJob = latestJob ? JSON.parse(fs.readFileSync(path.join(jobsDir, latestJob.name), "utf8")) : null;
+    const storedAfterExport = await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1") || "");
+    await ok("W7b 导出任务 JSON 携带本次会话的 imageData",
+      !!exportedJob &&
+      typeof exportedJob.imageData?.["001"] === "string" &&
+      exportedJob.imageData["001"].startsWith("data:image/png;base64,") &&
+      Array.isArray(exportedJob.nodes) &&
+      exportedJob.nodes.some((node) => node.kind === "image") &&
+      !storedAfterExport.includes("data:image") &&
+      !storedAfterExport.includes("imageData"));
     await page.click("#exportAgain");
   }
   if (withImport) {
@@ -242,7 +297,6 @@ try {
       JSON.stringify(reopened) === JSON.stringify(savedProject));
 
     // W7a 图片绑定：只用自制骨碌碌式 HTML 夹具，不读 samples/ 下的真实样本。
-    const W7A_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP43+AAAARBAcAM0e2RAAAAAElFTkSuQmCC", "base64");
     const bindingHtml = `<!doctype html>
 <html lang="zh-CN">
 <head><meta charset="utf-8"><title>图片绑定自检</title></head>
@@ -267,9 +321,17 @@ try {
       importedBinding.assets[0].src.includes("url-pic-abc123def456") &&
       importedBinding.assets[1].src.includes("55aa66bb-cc77-48dd-99ee-0011223344ff"));
     const beforeBindingCanvas = await hashCanvas();
+    await page.evaluate(() => {
+      window.__imageDraws = [];
+      const originalDrawImage = CanvasRenderingContext2D.prototype.drawImage;
+      CanvasRenderingContext2D.prototype.drawImage = function (img, ...args) {
+        window.__imageDraws.push({ w: img.naturalWidth, h: img.naturalHeight });
+        return originalDrawImage.call(this, img, ...args);
+      };
+    });
     // webkitdirectory 的 setInputFiles 必须传目录（不能传文件 payload）。
     const bindingFolder = fs.mkdtempSync(path.join(os.tmpdir(), "dice-reel-w7a-"));
-    fs.writeFileSync(path.join(bindingFolder, "另存-url-pic-abc123def456.png"), W7A_PNG);
+    fs.writeFileSync(path.join(bindingFolder, "另存-url-pic-abc123def456.png"), SELF_MADE_PNG);
     await page.locator("#imageFolderInput").setInputFiles(bindingFolder);
     await page.waitForTimeout(300);
     fs.rmSync(bindingFolder, { recursive: true, force: true });
@@ -281,8 +343,11 @@ try {
       (await bindingRows.nth(0).innerText()).includes("已绑定") &&
       (await bindingRows.nth(0).innerText()).includes("另存-url-pic-abc123def456.png") &&
       (await bindingRows.nth(1).innerText()).includes("未绑定"));
-    await ok("W7a 绑定前后画布哈希相同（仍是 W3b 占位卡）",
-      (await hashCanvas()) === beforeBindingCanvas);
+    await page.waitForFunction(() => (window.__imageDraws || []).length > 0);
+    const imageDraws = await page.evaluate(() => window.__imageDraws || []);
+    await ok("W7b 绑定后预览画出真实图片",
+      (await hashCanvas()) !== beforeBindingCanvas &&
+      imageDraws.some((draw) => draw.w > 0 && draw.h > 0));
     await page.locator('#imageBindList [data-action="select-image"][data-asset-id="001"]').click();
     await page.waitForTimeout(200);
     await ok("W7a 点图片条目跳到对应图片分镜并显示已绑定信息",
@@ -295,15 +360,35 @@ try {
       return input.value.slice(input.selectionStart, input.selectionEnd);
     });
     await ok("W7a 在原文中定位选中图片占位符", revealedImage === "{{img:001}}");
+    // W7b 导出前绑定检查：只绑定了 1 / 2 张时，弹窗必须禁用开始按钮并提示缺的编号。
+    await page.click("#exportButton");
+    await page.waitForSelector("#exportModal:not([hidden])");
+    await ok("W7b 还有 1 张图片未绑定时导出被拦下并给出编号提示",
+      (await page.locator("#exportStart").isDisabled()) &&
+      (await page.locator("#exportImageNotice").innerText()).includes("1 张图片未绑定") &&
+      (await page.locator("#exportImageNotice").innerText()).includes("{{img:002}}") &&
+      (await page.locator("#exportImageNotice").innerText()).includes("请回到左侧本地图片绑定"));
+    await page.click("#exportCancel");
+    await page.waitForSelector("#exportModal", { state: "hidden" });
     const [chooser] = await Promise.all([
       page.waitForEvent("filechooser"),
       page.locator('#imageBindList [data-action="bind-image"]').nth(1).click()
     ]);
-    await chooser.setFiles({ name: "手动选图.png", mimeType: "image/png", buffer: W7A_PNG });
+    await chooser.setFiles({ name: "手动选图.png", mimeType: "image/png", buffer: SELF_MADE_PNG });
     await page.waitForTimeout(300);
     await ok("W7a 未匹配的第二张可手动选图兜底绑定",
       (await page.locator("#imageBindCount").innerText()).includes("2 / 2") &&
       (await page.locator("#imageBindList").innerText()).includes("手动选图.png"));
+    await ok("W7b 两张都绑定后时间线卡显示已绑定",
+      (await page.locator(".shot-card.kind-image .sc-foot").count()) === 2 &&
+      (await page.locator(".shot-card.kind-image .sc-foot").allInnerTexts()).every((text) => text.includes("已绑定") && !text.includes("素材未绑定")));
+    await page.click("#exportButton");
+    await page.waitForSelector("#exportModal:not([hidden])");
+    await ok("W7b 全部绑定后导出可用并提示已绑定数量",
+      !(await page.locator("#exportStart").isDisabled()) &&
+      (await page.locator("#exportImageNotice").innerText()).includes("已绑定 2 张图片"));
+    await page.click("#exportCancel");
+    await page.waitForSelector("#exportModal", { state: "hidden" });
     const boundStored = JSON.parse(await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1")));
     await ok("W7a 本地绑定只在当前页面会话，不写入项目存储",
       JSON.stringify(boundStored) === JSON.stringify(importedBinding) &&

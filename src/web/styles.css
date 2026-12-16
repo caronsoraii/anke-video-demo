@@ -417,6 +417,8 @@ button:disabled { cursor: not-allowed; }
 .export-option-row label { flex-shrink: 0; }
 .export-option-row select { flex: 1; height: 36px; border-radius: 9px; background: #0b1a27; border: 1px solid rgba(219, 233, 232, 0.14); color: #e4ece9; padding: 0 9px; font-size: 12px; outline: 0; }
 .export-footnote { margin: 14px 0 0; color: #728c9b; font-size: 11px; line-height: 1.75; }
+.export-image-notice { margin: 14px 0 0; padding: 9px 12px; border-radius: 9px; border: 1px solid rgba(255, 194, 118, 0.28); background: rgba(255, 176, 100, 0.08); color: #ffd3a0; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.export-image-notice[hidden] { display: none; }
 .export-actions { display: flex; align-items: center; justify-content: flex-end; gap: 9px; margin-top: 21px; }
 .export-actions .button-primary, .export-actions .button-ghost { height: 39px; padding: 0 17px; font-size: 13px; }
 .render-progress-wrap { display: flex; align-items: center; gap: 13px; margin: 22px 0 17px; }

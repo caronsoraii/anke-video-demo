@@ -50,6 +50,8 @@ async function run() {
   } else {
     project = parseSource(DEMO_TEXT, { style: args.style || "novel" });
   }
+  const imageData = project.imageData && typeof project.imageData === "object" && !Array.isArray(project.imageData) ? project.imageData : {};
+  delete project.imageData;
   const width = Number(args.width) || Number(project.export?.width) || 1920;
   const height = Number(args.height) || Math.round((width * 9) / 16);
   const fps = Number(args.fps) || Number(project.export?.fps) || 30;
@@ -94,6 +96,7 @@ async function run() {
       }
       try { await document.fonts.load('500 30px "STKaiti"'); } catch { /* 调用系统楷体作为标题字 */ }
     });
+    await page.evaluate(async (data) => { await window.RenderWorker.loadImages(data); }, imageData);
 
     ffmpeg = spawn("ffmpeg", [
       "-y", "-hide_banner", "-loglevel", "error", "-nostats",
