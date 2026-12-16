@@ -118,6 +118,18 @@ try {
     await ok("打开后的项目与上传的 JSON 逐字段相同（节点、骰值、皮肤、时长都还原）",
       JSON.stringify(reopened) === JSON.stringify(savedProject));
   }
+  const beforeImage = await hashCanvas();
+  await page.locator("#sourceInput").fill("# 占位自检\n\n雨下了整晚。\n{{img:001}}");
+  await page.click("#parseButton");
+  await page.waitForTimeout(500);
+  await page.locator(".shot-card.kind-image").click();
+  await page.waitForTimeout(300);
+  await ok("图片占位节点能上屏并画出占位卡",
+    (await page.locator(".shot-card.kind-image").count()) === 1 && (await hashCanvas()) !== beforeImage);
+  await ok("图片节点右栏只读，不出现可编辑的类型 / 字幕字段",
+    (await page.locator("#fieldKind").count()) === 0 &&
+    (await page.locator("#fieldText").count()) === 0 &&
+    (await page.locator("#inspectorBody").innerText()).includes("素材绑定将在后续工单提供"));
   // 这两条断言后当前项目变为 gbk.txt 的 1 段结果；再往后依赖示例项目状态须排在前面或限定 !withExport。
   await page.locator("#fileInput").setInputFiles({
     name: "gbk.txt",

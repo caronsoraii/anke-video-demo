@@ -689,6 +689,44 @@ function drawAside(ctx, project, node, lt, duration) {
   stamp(ctx, "场外手记", 1105, 566, 65, easeOut(clamp((lt - 0.7) / 0.5)) * 0.7, "#b7504a");
 }
 
+/** 图片占位卡：沿用项目皮肤底图，居中交代素材尚未绑定。 */
+function drawImagePlaceholder(ctx, project, node, lt, duration) {
+  const style = project.theme?.style === "collage" ? "collage" : "novel";
+  drawScene(ctx, node.scene, lt, style);
+  const enter = 0.84 + 0.16 * easeOut(clamp(lt / Math.min(0.35, Math.max(0.05, duration * 0.25))));
+  const w = 780;
+  const h = 304;
+  const x = (VIEW_W - w) / 2;
+  const y = (VIEW_H - h) / 2;
+  const radius = style === "collage" ? 12 : 26;
+  ctx.save();
+  ctx.globalAlpha *= enter;
+  ctx.fillStyle = style === "collage" ? "rgba(24,34,38,.3)" : "rgba(4,12,19,.38)";
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,.36)";
+  ctx.shadowBlur = 34;
+  ctx.shadowOffsetY = 14;
+  ctx.fillStyle = style === "collage" ? "rgba(250,242,226,.95)" : "rgba(11,34,48,.94)";
+  roundRect(ctx, x, y, w, h, radius);
+  ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = style === "collage" ? "rgba(34,62,71,.42)" : "rgba(255,222,176,.3)";
+  ctx.lineWidth = style === "collage" ? 2 : 1.5;
+  roundRect(ctx, x, y, w, h, radius);
+  ctx.stroke();
+  label(ctx, "图片占位符", VIEW_W / 2, y + 68, { size: 21, weight: 700, color: style === "collage" ? "#955d33" : "#ffc782", align: "center", tracking: 4 });
+  label(ctx, `图片 {{${node.assetId}}}`, VIEW_W / 2, y + 162, { size: 55, weight: 700, family: DISPLAY, color: style === "collage" ? "#16333e" : "#fff0d7", align: "center", tracking: 2 });
+  ctx.strokeStyle = style === "collage" ? "rgba(42,70,78,.24)" : "rgba(255,226,191,.2)";
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(VIEW_W / 2 - 62, y + 190);
+  ctx.lineTo(VIEW_W / 2 + 62, y + 190);
+  ctx.stroke();
+  label(ctx, `素材尚未绑定 · 原文第 ${node.line} 行`, VIEW_W / 2, y + 238, { size: 25, weight: 500, color: style === "collage" ? "#42606a" : "rgba(255,239,215,.82)", align: "center", tracking: 1.4 });
+  ctx.restore();
+}
+
 function displayFace(value, sides) {
   if (value === null || value === undefined || !Number.isFinite(value)) return "?";
   const width = sides <= 100 ? 2 : 3;
@@ -1411,6 +1449,7 @@ function drawNode(ctx, project, node, lt, shot, style) {
   else if (node.kind === "dialogue") drawDialogue(ctx, project, node, lt, duration, style);
   else if (node.kind === "choiceRoll") drawChoice(ctx, project, node, lt, duration, style);
   else if (node.kind === "checkRoll" || node.kind === "valueRoll") drawCheck(ctx, project, node, lt, duration, style);
+  else if (node.kind === "image") drawImagePlaceholder(ctx, project, node, lt, duration);
   else drawEmpty(ctx);
 }
 

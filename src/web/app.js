@@ -559,6 +559,17 @@ function rollInspector(node) {
     <div class="inspector-tip">${ICON.lock}<span>骰点镜头固定在成片中保留。若原文记错了骰点，请回到左侧修改原文后重新拆解；本工具不提供“重掷到满意”的出口。</span></div>`;
 }
 
+function imageInspector(node) {
+  return `<div class="type-summary"><span class="type-badge ${esc(node.kind)}"><i></i>${esc(KIND_LABELS[node.kind])}</span><span class="line-ref">原文第 ${node.line} 行</span></div>
+    <div class="lock-card">
+      <div class="lock-card-head">${ICON.lock}<span style="margin:0;border:0;padding:0;color:inherit;font:inherit;letter-spacing:inherit">图片占位符</span><span>只读说明</span></div>
+      <div class="lock-formula" style="font-family:var(--font);font-size:26px">图片 {{${esc(node.assetId)}}}</div>
+      <div class="lock-source">图片编号：<code>${esc(node.assetId)}</code> · 原文第 ${node.line} 行</div>
+      <div class="lock-result-line"><i></i><span>素材绑定将在后续工单提供</span></div>
+    </div>
+    <p class="lock-note">${ICON.shield}<span>这里只显示只读说明，不提供任何可编辑字段。图片占位符会继续保留在原文与分镜中。</span></p>`;
+}
+
 function editableInspector(node) {
   const knownSpeaker = !!SPEAKERS[node.speaker];
   const editedFlag = node.edited ? '<span class="edit-flag">字幕已人工校对</span>' : "";
@@ -598,7 +609,11 @@ function renderInspector() {
     inspectorBody.scrollTop = 0;
     return;
   }
-  inspectorBody.innerHTML = node.roll ? rollInspector(node) : editableInspector(node);
+  if (node.kind === "image") {
+    inspectorBody.innerHTML = imageInspector(node);
+  } else {
+    inspectorBody.innerHTML = node.roll ? rollInspector(node) : editableInspector(node);
+  }
   inspectorBody.scrollTop = 0;
 }
 
