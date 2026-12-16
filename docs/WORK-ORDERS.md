@@ -44,12 +44,12 @@
 | W5 | 楼层过滤与去噪 | — | 已取消（2026-12-17，M4 同意：前提失效，去噪已由 W4R 吸收） |
 | W6 | 格式区间 | W4 | 纲要 |
 | W7a | 图片文件夹绑定与位置互跳（仍显示占位卡） | W3b、W4、W4R | 已完成（2026-12-17，M4 审阅通过） |
-| W7b | 真实图片预览与导出 | W7a | 下一张（待展开） |
+| W7b | 真实图片预览与导出 | W7a | 待派发（下一张；工单已展开） |
 | W8 | 链接取页（参考） | W4 | 纲要 |
 | W9 | 书签脚本（参考） | W4 | 纲要 |
 | M1 系列 | 解析器规则扩展 | 需要真实样本 | 暂缓 |
 
-2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4 → W4R → W7a。W4R 后 M4 同意 **取消 W5**（原「只看作者楼层」前提不成立，去噪已由 W4R 吸收）；W7a 已完成（本地图片 ID 段匹配 + 手动绑定、缩略图、位置互跳；绑定只存当前页面会话，画面仍占位卡）。**下一张 W7b 真实图片预览与导出**（待展开）→ W6。W8/W9 在 R2 之后按需，W6 视格式占比可推后。同一时间只跑一张。
+2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4 → W4R → W7a。W4R 后 M4 同意 **取消 W5**（原「只看作者楼层」前提不成立，去噪已由 W4R 吸收）；W7a 已完成（本地图片 ID 段匹配 + 手动绑定、缩略图、位置互跳；绑定只存当前页面会话，画面仍占位卡）。**下一张 W7b 真实图片预览与导出**（工单已展开，见下）→ W6。W8/W9 在 R2 之后按需，W6 视格式占比可推后。同一时间只跑一张。
 
 **2026-12-17 真实样本核对（骨碌碌书 88，前 12 楼）。** 用户给出 <https://www.gululu.world/book/88>；规划方把浏览器已渲染的前 12 楼 DOM 存为 `samples/gululu-book88-floor1-12.html`（约 356 KB，只在本机，`.gitignore` 排除 `samples/`）。真实结构：楼层卡 `div[class*="ContentCard_card"][id="floorN"]`，作者 `[class*="AuthorDetails_infoWrapper"] strong`，正文 `[class*="FloorContent_richText"]`（直接子元素为 `RichTextParagraph_container` 与独立 `img`）；段内有 `RichTextParagraph_inlineCommentNumber`（评论数字）与 `RichTextParagraph_menuBtn`（菜单）。旧 `extractBlocks` 实跑：0 个 `article` → body 兜底 → 1 个楼层、author null；文本混入导航/书名/作者/日期/评论数字/`N条评论`；29 张 asset 里 12 张是头像。**因此做 W4R，已完成并通过 M4。** 另：12 层显示作者全是「王子2326」，页面作者名/头像每层相同；**M4 2026-12-17 判定取消 W5，直接做 W7a。**
 
@@ -538,7 +538,72 @@ const result = await page.evaluate(async ({ origin, html }) => {
 
 **实施结果**：`src/core/image-bindings.js`（新，`imageMatchKey` / `matchImageNames`）+ `tests/image-bindings.test.mjs`（新，6 条，npm test 19→25）；`src/web/app.js` 加 `state.imageBindings`（会话级 Map，assetId→{name,size,type,url}）与 `project.assets`（数组 `{id,src,alt,width,height}`），`splitSource` 增 `imageAssets` 参数、`handleFile` HTML 分支传入 `linearize(...).assets`；左栏 `#imageBindPanel` / `#imageFolderButton` / `#imageFolderInput(webkitdirectory)` / `#imageManualInput` / `#imageBindList`；右栏 imageInspector 显示绑定状态/缩略图/文件大小并可 reveal-source。`renderer.js` 未改，绑定后仍占位卡。`check-ui` 在 `if(!withExport)` 内新增 7 条 W7a 断言（`check:ui` 18→25，`--import` 29→36），**check:export 应仍 18**。
 
-**验证环境记录**：`node --check` 三个 js 过；`node --test --test-isolation=none tests/parser.test.mjs tests/server.test.mjs tests/image-bindings.test.mjs` 25/25；Playwright MCP 同服务同操作重放默认 25/25、`--import` 36/36、errors=0。`node scripts/check-ui.mjs --import` 官方整脚本仍因 sandbox chromium.launch `spawn EPERM` 未跑成（提权仍监工端「技术失败」）；`check:export` 本轮未复跑（上一轮 18 基线，本单未改 renderer/server/export）。真实样本界面导入后 project.assets=17、image nodes=17、src 17 全唯一、key 17 全唯一，模拟本地名匹配 17/17；正文 2298 字、17 占位、无噪声。下次有权限环境补跑 check:export。
+**验证环境记录**：`node --check` 三个 js 过；`node --test --test-isolation=none tests/parser.test.mjs tests/server.test.mjs tests/image-bindings.test.mjs` 25/25；Playwright MCP 同服务同操作重放默认 25/25、`--import` 36/36、errors=0。**后补官方整跑（2026-12-17）**：在 `mcp__python__run_code` 的 subprocess 里把 `TEMP/TMP/TMPDIR` 指到 `D:\DSworkspace\.tmp-tests` 后，`node scripts/check-ui.mjs` 25/25、`--import` 36/36、`--export` 18/18 全部实际通过（`--export` 约 105 秒）。此前直接沙箱里 `spawn EPERM` 的「官方整脚本未跑成」缺口已补齐（Web/Renderer 未变，无需重做 W7a）。真实样本界面导入后 project.assets=17、image nodes=17、src 17 全唯一、key 17 全唯一，模拟本地名匹配 17/17；正文 2298 字、17 占位、无噪声。
+
+---
+
+## W7b 真图上屏：预览、导出与导出前绑定检查
+
+**目标**：已绑定的本地图片在**预览**画面按原比例画出（未绑定仍是 W3b 占位卡）；导出弹窗在还有 image 节点未绑定时禁止开始并给可读提示；开始导出时把**当前页面会话**绑定的本地图片数据交给本机渲染器，`render-video` 预解码后由同一个 `drawFrame` 画真实图片。仍不下载远程 src；仍不把绑定写进 project JSON / localStorage；真实样本不入库。
+
+**基线（2026-12-17 W7a 后）**：HEAD `c5fcf76`，工作树干净。官方 `node scripts/check-ui.mjs` 25/25、`--import` 36/36、`--export` 18/18 全过，`npm test` 25/25。**测试运行提示**：在 `mcp__python__run_code` 的 subprocess 里把 `TEMP/TMP/TMPDIR` 指到 `D:\DSworkspace\.tmp-tests` 就能启动 Chrome 跑官方整脚本（W4R/W7a 时沙箱里直接跑 `spawn EPERM` 的弯路已走出）；`--export` 约 105 秒，用 Popen 写日志文件再轮询，避免 MCP 请求超时。
+
+**必读**
+- `src/web/app.js`：state（约 23–48）、loadProject（约 145–165）、bindImageFile/handleImageFolderChange/handleImageManualChange（约 203–291）、`updateActiveCard`/`drawNow`（约 444–455）、imageInspector、`openExportModal`（约 994–1012）、`startExport`（约 1074–1096）、inspectorBody 的 unbind-image 分支、`renderTimeline` 的 image footer（约 400–410）。
+- `src/web/renderer.js`：drawFrame（33–68）、drawImagePlaceholder（692–728）、drawNode（1445–1454）。`src/web/export-worker.js` 整份；`scripts/render-video.mjs` 整份；`src/server.mjs` readBody（37–52）与 startExport（88–150）。
+- `src/web/index.html` 导出弹窗 intro（约 196–212）；`scripts/check-ui.mjs`：withExport 块（约 81–103）、W7a 块（约 244–312，重点 269–285 的 beforeBindingCanvas 断言）、旧 image 断言（约 313–341）。
+
+**允许改动**：`src/web/renderer.js`、`src/web/export-worker.js`、`src/web/app.js`、`src/web/index.html`、`src/web/styles.css`、`scripts/render-video.mjs`、`src/server.mjs`、`scripts/check-ui.mjs`。不改 parser/timeline/html-blocks/`src/core/image-bindings.js`，不加依赖，不读 samples/ 的真实样本。
+
+**实施步骤**
+1. **预览画真图（app.js）**
+   - `state` 加 `imageElements: new Map()`（assetId→已解码 HTMLImageElement）。`bindImageFile(id,file)` 的 binding 记录在 `{name,size,type,url}` 基础上加 `file`（供导出读，只存会话内存）；绑定新图时先 `state.imageElements.delete(id)`、旧 URL 照旧 revoke。
+   - 新增 `loadBindingImage(id, binding)`：`new Image()`、`img.src = binding.url`，等 `img.decode()` 成功；仅当 `state.imageBindings.get(id) === binding` 时 `state.imageElements.set(id,img); drawNow();`。解码失败 toast 可读提示（「这张图片无法显示，请换一张」之类），不设置 imageElement，不抛未捕获异常。绑定/换图/文件夹匹配/手动选图都走这条加载。
+   - `drawNow()`：`drawFrame(canvas, state.project, state.time, state.imageElements)`。
+   - `loadProject` 在清 imageBindings 时也 `state.imageElements.clear()`。解绑（data-action="unbind-image"）同时 delete imageElement 并 `drawNow()`；把现有 render 调用保留。绑定/解绑后还要更新时间线 card 文案（见第 5 步）。
+2. **renderer.js：接受图片映射，画真实图**
+   - `export function drawFrame(canvas, project, time, images = null)`；images 传经 `drawNode` 到 image 分支。取图：`const img = images?.get ? images.get(node.assetId) : images?.[node.assetId]`。仅当 `img && img.naturalWidth > 0 && img.naturalHeight > 0` 走新 `drawImageFrame(...)`；否则**保持现有 `drawImagePlaceholder` 完全不变**（旧 W3b 断言依赖）。
+   - `drawImageFrame`：沿用 `drawScene(ctx, node.scene, lt, style)` 背景与随皮肤的暗化层、进入动画（可照占位卡的 enter 逻辑）；把图片**保持纵横比 contain** 在最大 1120×620 的居中区域，按原比例缩放、不能拉伸/裁切；圆角裁切与描边/阴影沿用皮肤（novel 26 / collage 12 之类）。调用 `ctx.drawImage(img, x, y, w, h)`。不要写「素材尚未绑定」；可留小号 `图片 {{assetId}}` 标识，但不能挡住主要画面。极宽/极高图都必须完整可见。
+   - 不要在 renderer 里发网络请求或做异步加载；图片是否就绪由调用方决定（没有就占位卡）。
+3. **导出前绑定检查（app.js + index.html + styles.css）**
+   - `index.html` #exportIntro 内（export-actions 前）加 `<p id="exportImageNotice" class="export-image-notice" hidden></p>`（CSS 在 styles.css，不遮挡/不撑坏弹窗）。
+   - `openExportModal()` 里取 `imageNodes = state.project.nodes.filter(n=>n.kind==="image")`。`missing = imageNodes.filter(n => !state.imageBindings.get(n.assetId))`。有 missing：显示 notice，文本必须含「还有 N 张图片未绑定」并带上缺的编号（如 `{{img:001}}`）及「请回到左侧本地图片绑定」的可读提示；`#exportStart.disabled = true`。无 missing 但有 imageNodes：notice 可见、含「已绑定 N 张图片」；`#exportStart.disabled = false`。没有 image 节点：notice hidden、enabled。**不要把 disabled 又无条件设 false。**
+   - `startExport()` 开头再查一次 missing（防止弹窗打开后状态变化）：有 missing 就不 POST、不置 busy，可用 toast 提示并返回；没有才继续。确保正常情况下 text-only 项目照旧可导出。
+4. **把绑定图片带进导出（app.js + server.mjs）**
+   - 新增 `async function buildExportImageData()`（名可自拟）：遍历当前 project 的 image 节点，按 assetId 取 state.imageBindings 的 `file`（File/Blob），用 FileReader 读成 data URL；返回普通对象 `{ "001": "data:image/png;base64,...", ... }`。文件读失败抛可读错误。不得把 imageData 写回 state.project、snapshot、localStorage 或下载的项目 JSON。
+   - `startExport()` 在 fetch 前 `const imageData = await buildExportImageData()`（可在状态行显示「正在读取本地图片……」；read 完后恢复原状态）。POST body 改为 `JSON.stringify({ ...state.project, imageData })`——**imageData 是仅此次导出请求的临时顶层字段**。其它逻辑与原导出一致。若报「提交的数据过大」，错误信息要能让人看懂是含图片的导出数据过大。
+   - `src/server.mjs`：只把 `/api/export` 的 readBody 上限从 12 MB 提到 **160 MB**（`160 * 1024 * 1024`，具名常量/注释），其它 endpoint 不动。startExport 现有校验照旧；未知顶层字段 imageData 会随 project JSON 写入 jobs/<id>.json，供 render-video 读取。
+5. **时间线文案随绑定状态更新（app.js）**
+   - `renderTimeline` 里 image 的 footer：已绑定 → 「本地图片 · 已绑定」（或等价清楚短句），未绑定仍是「占位符 · 素材未绑定」（**旧 W3c 断言文本不能改**）。
+   - 绑/换/解绑成功后调用 `renderTimeline()`（或等效更新 footer）。注意 `renderTimeline` 会 `updateActiveCard`→`renderImageBindings`，别搞坏选中态。`--import` 未绑定的旧 image 断言应仍通过。
+6. **无头导出画真图（export-worker.js + render-video.mjs）**
+   - `export-worker.js`：内部 `images = new Map()`；新增 `async loadImages(data)`：遍历 data 的 `[assetId, dataUrl]` → `new Image(); img.src = dataUrl; await img.decode(); images.set(assetId,img)`；任一失败抛 `new Error(\`图片 {{${id}}} 解码失败\`)`；返回 `images.size`。`renderAt(time)` 调 `drawFrame(canvas, project, time, images)`。现有 `info()/jpeg()/setProject()` 不变。
+   - `render-video.mjs`：读 project 后立刻取 `const imageData = project.imageData && typeof project.imageData === "object" && !Array.isArray(project.imageData) ? project.imageData : {}; delete project.imageData;`（不要把大字段再塞进 `__PROJECT__` 的 init script）。在 page 的 RenderWorker 就绪（及字体 ready）后 `await page.evaluate(async (data) => { await window.RenderWorker.loadImages(data); }, imageData)`，再进逐帧循环。空 imageData 也安全。
+   - 直接 CLI 用 `--project` 且没有 imageData 时 imageData={}，未绑图片仍是占位卡（向后兼容）；若有 imageData 就预载后画真图。解码失败会让该导出任务 failed 并把可读 stderr 传回。
+7. **check-ui.mjs（改动旧 W7a 断言 + 新增 W7b 断言）**
+   - **授权改这一条 W7a 旧断言**：`W7a 绑定前后画布哈希相同（仍是 W3b 占位卡）`（约 284）在 W7b 后不再成立，改成「W7b 绑定后预览画出真实图片」：在 folder 绑定前装一次性 `CanvasRenderingContext2D.prototype.drawImage` spy（把 `{w:img.naturalWidth,h:img.naturalHeight}` 记到 `window.__imageDraws`，再 call 原方法）；绑定后 `waitForFunction(() => (window.__imageDraws||[]).length > 0)`；断言 `hashCanvas() !== beforeBindingCanvas` 且有一个 `w>0 && h>0` 的绘制记录。不要放宽成只看 hash。
+   - 在 W7a 的 `if (!withExport)` 块内追加（都在 folder 绑定之后、时间线数据当前为 2 张 image）：
+     - 只绑定 1/2 时：点 `#exportButton`，等 `#exportModal:not([hidden])`；断言 `#exportStart` 是 disabled 且 `#exportImageNotice` 的可见文本含「1 张图片未绑定」；点 `#exportCancel` 并等 modal hidden。
+     - 手动绑第二张到 2/2 后：断言所有 `.shot-card.kind-image .sc-foot` 都含「已绑定」且不含「素材未绑定」；再点 `#exportButton`，断言 `#exportStart` enabled 且 `#exportImageNotice` 文本含「已绑定 2 张图片」；点 `#exportCancel`，等 modal hidden。
+     - 这样默认路径应在原 25 基础上新增 3 条、并把那 1 条 W7a 断言改成 W7b 语义（总数 28）；`--import` = 28 + 11 = 39。`--export` 路径不跑 `if (!withExport)` 块，不受这些影响。
+   - 在 `if (withExport)` 块的首次导出并 `#exportAgain` 之后追加一次**含真实图片的短导出**（用小自制 PNG，可复用 W7A_PNG 那个 1×1 合法 PNG 的 base64，提到两处都可用的常量或重复写）：
+     - `#sourceInput` 填 `"# 图片导出\n\n{{img:001}}"` → `#parseButton` → 等 500ms（预期 title 图片导出、总长 6.6s：cover 3.4 + image 3.2）。
+     - 点 `#exportButton`：再断言 `#exportStart` disabled、`#exportImageNotice` 含「1 张图片未绑定」；`#exportCancel`。
+     - 通过 `Promise.all([page.waitForEvent("filechooser"), page.locator('#imageBindList [data-action="bind-image"]').first().click()])` 与 `chooser.setFiles({ name:"导出图片.png", mimeType:"image/png", buffer: PNG })` 绑定；等 ~700ms。
+     - 点 `#exportButton`：断言 `#exportStart` enabled。选 `#exportWidth` 1280，点击 `#exportStart`，等 `#exportDone:not([hidden])`（timeout 150000）。读 `#exportVideo` 的 width/height/ready/duration，断言 1280×720、ready≥1、duration 约 6.6（±0.4）。
+     - 读 `exports/jobs` 中本次新增的 `.json`（`!oldJobs.has(name)`，按 mtime 取最新），断言其 `imageData["001"]` 是 `data:image/png;base64,…` 且 nodes 里含 image。最后点 `#exportAgain` 关闭弹窗，后续旧占位断言继续。
+     - 这样 `--export` = 18 + 4 = 22 条（blocked / enabled / 视频元数据 / job.imageData）。若你实际拆成更多断言，把实际数写进报告。
+   - 不改 `--import` 的 11 条旧夹具断言、不改 `withExport` 的旧短检定导出台词；所有既有断言除上述授权的一条外不删不改。
+
+**验收**
+- `node --check` 所有改/新 js。
+- `npm test` → 25/25 不变。
+- 官方 `node scripts/check-ui.mjs` → **28/28**（`npm run check:ui` 同）；`node scripts/check-ui.mjs --import` → **39/39**；`node scripts/check-ui.mjs --export` → **22/22**（含新的 6.6s 图片短导出，约需更久）。用上面的 `mcp__python__run_code` + TEMP 提示实跑；如某条因真实环境差异失败要如实报。
+- 预览：绑定后真实图片出现，未绑定仍是占位卡；两种皮肤都跑通（至少 default 测一次，collage 在基础断言已试）。
+- 导出：含绑定图片的 1280×720 短导出成功并有 imageData；没有图片的项目（原 11.6s 短检定）导出仍成功。
+- 不改 parser/timeline/html-blocks/image-bindings；不改 11 条 HTML 夹具；不下载远程图。
+
+**完成定义**：官方三档全过（28 / 39 / 22，或如实写明实际条数）；W7b 的预览真图、未绑定拦截、图片导出、时间线状态四项可观察结果均有断言；不把绑定写进项目 JSON/localStorage。
 
 ---
 
