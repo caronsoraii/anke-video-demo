@@ -43,13 +43,13 @@
 | W4R | W4 返工：骨碌碌读者页楼层与去噪 | W4、真实样本核对 | 已完成（2026-12-17，M4 审阅通过） |
 | W5 | 楼层过滤与去噪 | — | 已取消（2026-12-17，M4 同意：前提失效，去噪已由 W4R 吸收） |
 | W6 | 格式区间 | W4 | 纲要 |
-| W7a | 图片文件夹绑定与位置互跳（仍显示占位卡） | W3b、W4、W4R | 待派发（下一张；匹配口径已按真实样本重定） |
-| W7b | 真实图片预览与导出 | W7a | 纲要 |
+| W7a | 图片文件夹绑定与位置互跳（仍显示占位卡） | W3b、W4、W4R | 已完成（2026-12-17，M4 审阅通过） |
+| W7b | 真实图片预览与导出 | W7a | 下一张（待展开） |
 | W8 | 链接取页（参考） | W4 | 纲要 |
 | W9 | 书签脚本（参考） | W4 | 纲要 |
 | M1 系列 | 解析器规则扩展 | 需要真实样本 | 暂缓 |
 
-2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4 → W4R。W4R 后 M4 同意 **取消 W5**（原「只看作者楼层」前提不成立，去噪已由 W4R 吸收）；**下一张 W7a**（派发前必须按真实样本重定匹配口径）→ W7b → W6。W8/W9 在 R2 之后按需，W6 视格式占比可推后。同一时间只跑一张。
+2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4 → W4R → W7a。W4R 后 M4 同意 **取消 W5**（原「只看作者楼层」前提不成立，去噪已由 W4R 吸收）；W7a 已完成（本地图片 ID 段匹配 + 手动绑定、缩略图、位置互跳；绑定只存当前页面会话，画面仍占位卡）。**下一张 W7b 真实图片预览与导出**（待展开）→ W6。W8/W9 在 R2 之后按需，W6 视格式占比可推后。同一时间只跑一张。
 
 **2026-12-17 真实样本核对（骨碌碌书 88，前 12 楼）。** 用户给出 <https://www.gululu.world/book/88>；规划方把浏览器已渲染的前 12 楼 DOM 存为 `samples/gululu-book88-floor1-12.html`（约 356 KB，只在本机，`.gitignore` 排除 `samples/`）。真实结构：楼层卡 `div[class*="ContentCard_card"][id="floorN"]`，作者 `[class*="AuthorDetails_infoWrapper"] strong`，正文 `[class*="FloorContent_richText"]`（直接子元素为 `RichTextParagraph_container` 与独立 `img`）；段内有 `RichTextParagraph_inlineCommentNumber`（评论数字）与 `RichTextParagraph_menuBtn`（菜单）。旧 `extractBlocks` 实跑：0 个 `article` → body 兜底 → 1 个楼层、author null；文本混入导航/书名/作者/日期/评论数字/`N条评论`；29 张 asset 里 12 张是头像。**因此做 W4R，已完成并通过 M4。** 另：12 层显示作者全是「王子2326」，页面作者名/头像每层相同；**M4 2026-12-17 判定取消 W5，直接做 W7a。**
 
@@ -534,6 +534,12 @@ const result = await page.evaluate(async ({ origin, html }) => {
 
 **完成定义**：以上全过；只改允许的文件；原有断言除那一条文案期望外一条没删没改；image 节点在绑定后画布仍是占位卡。
 
+**审阅记录（2026-12-17）**：M4 结论**通过，无必须项**。M4 独立实跑 `imageMatchKey`/`matchImageNames` 的 16 种边界输入，并用 Python 独立解析真实样本：17 个 src → 17 个 key（36–40 字符）全非空且唯一；模拟另存改名（`:`→`_`）后喂 matchImageNames → 17 matched / 0 ambiguous / 0 unmatched。逐条核对了 app.js 数据接线、面板、缩略图、手动绑定、清除、reveal-source、check-ui 断言位置与旧断言仅改允许的一条。M4 认可规划方把 webkitdirectory 测试从 buffer 列表改为「临时目录 + 写 PNG + setInputFiles(目录) + rmSync」。
+
+**实施结果**：`src/core/image-bindings.js`（新，`imageMatchKey` / `matchImageNames`）+ `tests/image-bindings.test.mjs`（新，6 条，npm test 19→25）；`src/web/app.js` 加 `state.imageBindings`（会话级 Map，assetId→{name,size,type,url}）与 `project.assets`（数组 `{id,src,alt,width,height}`），`splitSource` 增 `imageAssets` 参数、`handleFile` HTML 分支传入 `linearize(...).assets`；左栏 `#imageBindPanel` / `#imageFolderButton` / `#imageFolderInput(webkitdirectory)` / `#imageManualInput` / `#imageBindList`；右栏 imageInspector 显示绑定状态/缩略图/文件大小并可 reveal-source。`renderer.js` 未改，绑定后仍占位卡。`check-ui` 在 `if(!withExport)` 内新增 7 条 W7a 断言（`check:ui` 18→25，`--import` 29→36），**check:export 应仍 18**。
+
+**验证环境记录**：`node --check` 三个 js 过；`node --test --test-isolation=none tests/parser.test.mjs tests/server.test.mjs tests/image-bindings.test.mjs` 25/25；Playwright MCP 同服务同操作重放默认 25/25、`--import` 36/36、errors=0。`node scripts/check-ui.mjs --import` 官方整脚本仍因 sandbox chromium.launch `spawn EPERM` 未跑成（提权仍监工端「技术失败」）；`check:export` 本轮未复跑（上一轮 18 基线，本单未改 renderer/server/export）。真实样本界面导入后 project.assets=17、image nodes=17、src 17 全唯一、key 17 全唯一，模拟本地名匹配 17/17；正文 2298 字、17 占位、无噪声。下次有权限环境补跑 check:export。
+
 ---
 
 ## 后续工单纲要（前置完成后由规划方展开，暂不派发）
@@ -542,13 +548,13 @@ const result = await page.evaluate(async ({ origin, html }) => {
 |---|---|---|---|
 | W5 | 已取消（2026-12-17，M4 同意）：作者楼层过滤在骨碌碌样本上不成立；去噪已由 W4R 吸收 | — | 不再派发；未来「楼层范围选择」按真实需求另起工单 |
 | W6 | 格式区间 `source.marks[]`：加粗、斜体、颜色、居中；人工改过文案的节点标"格式已丢失" | W4 | 区间按字符偏移，落在 `source.text` 上 |
-| W7a | 图片文件夹绑定：`webkitdirectory` 选本地文件夹、绑定数据、缩略图、原文位置互跳（+ 手动绑定兜底）；画面仍是 W3b 占位卡 | W3b、W4、W4R | 只绑定用户本地文件夹，不下载 HTML 里的远程 `src`；**原「src basename 匹配 + 内容哈希去重」被真实样本证伪，派发前必须重定匹配口径（见下）**；用文件夹选择而不是 zip，避免引入解压依赖 |
-| W7b | 真实图片预览与导出：绑定后画真图，处理导出前的图片解码时机 | W7a | 验收必须含一次真实短导出；与 W7a 拆开，避免一张工单同时大改数据、交互与渲染 |
+| W7a | 已完成（2026-12-17，M4 审阅通过）：图片文件夹绑定、缩略图、原文位置互跳、手动绑定兜底；仍显示 W3b 占位卡 | W3b、W4、W4R | 已按图片 ID 段子串匹配落地；绑定只存会话，不下载远程 src；结果见上 |
+| W7b | 真实图片预览与导出：绑定后画真图，处理导出前的图片解码时机；验收须含一次真实短导出，并把「导出前检查绑定状态、未绑定给出可读提示」纳入 | W7a | 与 W7a 拆开，避免一张工单同时大改数据、交互与渲染 |
 | W8 | 链接取页（参考）：本地服务用已有 `playwright-core` 取一次页面 | W4 | 只对已核对、无需登录的站点；失败要给出可读原因和回退指引 |
 | W9 | 书签脚本（参考）：在已登录页面里导出中间 JSON 再导入 | W4 | 复用 W4 的 `extractBlocks`/`linearize` |
 
 W8/W9 原为参考方案，2026-12-17 重审定为 **R2 之后按需**，不是永久砍掉。W5 已取消；W6 派发前先用真实样本估格式占比，占比低就推后。
 
-**W7a 前置（2026-12-17 M4 真实样本核对后新增）**：骨碌碌正文图 `src` 是 CDN URL，例 `https://image.gululu.world/old/url-pic-931e1ce0ec0a49808001ab0790ee8cf3.jpg~tplv-4e5doqvu2n-compressed:900:900:q30.webp`。basename 含 `~` 与 `:`（Windows 非法文件名字符），浏览器另存会改名，**按 src 的 basename 匹配不可行**；CDN 返回的是按模板压缩的 webp，用户另存的原图字节不同，**内容哈希去重也对不上**。M4 建议：按 src 里的图片 ID 段（`pic-<hash>` / `<uuid>`）在本地文件名中做子串匹配，再加手动绑定兜底；17 张正文图 src 全唯一、全是独立图块（非 inline）。还需确认：用户能否拿到与 src 对应的本地图片（另存网页时 images/ 目录的文件名会被浏览器改写）；拿不到就先做「手动绑定」而不是「文件夹批量匹配」。**W7a 工单派发前先定这条，不沿用旧口径。**
+**W7a 匹配口径（已实现，见上）**：骨碌碌正文图 `src` 是 CDN URL，例 `https://image.gululu.world/old/url-pic-931e1ce0ec0a49808001ab0790ee8cf3.jpg~tplv-4e5doqvu2n-compressed:900:900:q30.webp`。basename 含 `~` 与 `:`（Windows 非法文件名字符），浏览器另存会改名，**按 src 的 basename 匹配不可行**；CDN 返回的是按模板压缩的 webp，用户另存的原图字节不同，**内容哈希去重也对不上**。W7a 已按图片 ID 段（原文件名去 `~` 与扩展名、小写）在本地文件名中做子串匹配 + 手动绑定兜底；17 张正文图 src 全唯一、全是独立图块（非 inline）。**W7b 派发前须把会话级绑定的限制写进验收**：刷新/重开项目要重新绑定；导出前应检查未绑定并给可读提示。W7a 已知边界（非阻塞）：极短 key 或互为子串的 key 可能误配，真实 key 36–40 字符，概率极低。
 
 M1 解析器规则扩展（多骰并列、嵌套补骰链、批量好感骰、识别边界）暂缓：手头只有范本第 1 页的核对记录，没有可回归的样本，先不写工单。

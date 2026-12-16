@@ -94,6 +94,20 @@
 
         <div class="source-stats" id="sourceStats"></div>
 
+        <div class="image-bind-panel" id="imageBindPanel" hidden>
+          <div class="image-bind-head">
+            <div>
+              <span class="image-bind-title">本地图片</span>
+              <span class="image-bind-count" id="imageBindCount">已绑定 0 / 0</span>
+            </div>
+            <button class="button-small" id="imageFolderButton" type="button">选择图片文件夹</button>
+          </div>
+          <p class="image-bind-hint">按图片 ID 自动匹配本地文件名；有歧义或没匹配到时，可在条目上手动选图。绑定只保留在当前页面，刷新或更换项目后需重新选择。</p>
+          <input id="imageFolderInput" type="file" webkitdirectory multiple accept="image/*" hidden />
+          <input id="imageManualInput" type="file" accept="image/*" hidden />
+          <div class="image-bind-list" id="imageBindList"></div>
+        </div>
+
         <div class="section-rule"><span>已锁定证据</span><i></i><span class="small-count" id="evidenceCount">0 条</span></div>
         <div class="evidence-list" id="evidenceList"></div>
 

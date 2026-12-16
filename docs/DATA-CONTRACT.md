@@ -26,10 +26,12 @@
   "export": { "width": 1920, "height": 1080, "fps": 30 },
   "nodes": [],
   "warnings": [],
+  "assets": [],
   "meta": { "rollCount": 2, "scene": "十三号码头 · 雨夜", "backgrounds": ["rainPier", "postOffice", "ticketWindow", "dawnHarbor"] }
 }
 ```
 
+- `assets`（W7a，2026-12-17）：图片提示数组，可缺省（`normalizeProject` 读入时补 `[]`），详见 §7；本地文件绑定不在这个字段里（只存当前页面会话）。
 - `theme.style`：`novel` 视觉小说或 `collage` 漫画拼贴。它只影响画面函数的选择，不改变节点、骰值或时间线总长。
 - `export`：界面把 1920×1080 或 1280×720 写回项目；服务端导出脚本也强制只接受这两种 16:9 画幅。
 - `warnings`：`{ code: "REVIEW", nodeId, line, message }`。有疑问的记录保留原值并进入待人工核对，不自动修正。
@@ -47,7 +49,7 @@
 | `checkRoll` | 数值骰带阈值说明，例：`1d100：57+15=72（高于60…）` | 背景、表情、时长；骰值、加值、总值、阈值关系只读且固定保留 |
 | `valueRoll` | 数值骰，没有阈值说明 | 同上，仅展示记录值 |
 | `aside` | 作者手记、场外碎碎念；默认不参与骰点识别 | 文案、时长、是否上屏；默认 `onScreen: false` |
-| `image` | 图片占位符；独占一行的 `{{img:NNN}}`（仅 001–999）解析而来，`assetId` 对应编号 | 只读：右栏不可改类型 / 字幕；素材尚未绑定，画面为占位卡 |
+| `image` | 图片占位符；独占一行的 `{{img:NNN}}`（仅 001–999）解析而来，`assetId` 对应编号 | 只读编号/无字幕字段；W7a 可在当前页面会话绑定本地图片（缩略图/状态/手动兜底），画面仍占位卡 |
 
 常用字段：
 
@@ -78,7 +80,7 @@
 - `sceneName` 是可读场景签。切换“画面场景”时，会把签改成所选内置背景的名称，原文 `raw` 不变。
 - `speakerId` 为 `niangao` 或 `xiaodeng` 时才绑定演示立绘；其它说话人保留名牌，不伪造立绘素材。M0 的默认角色是原创橘猫邮差年糕和纸灯小灯。
 - 骰点镜头不提供 `onScreen` 开关；界面把其进入成片视为固定。手记、普通叙事、对白可以通过开关从时间线暂时略过，仍保留在项目里。
-- `image` 节点保留 `raw/sourceStart/sourceEnd`，`text` 为 `""`，`assetId` 是 `001`–`999` 的字符串；自动时长 3.2 秒。`{{img:000}}` 与行内占位不生成节点、按普通文本保留；当前真实素材未绑定。
+- `image` 节点保留 `raw/sourceStart/sourceEnd`，`text` 为 `""`，`assetId` 是 `001`–`999` 的字符串；自动时长 3.2 秒。`{{img:000}}` 与行内占位不生成节点、按普通文本保留；W7a 后可在当前页面会话绑定本地图片（绑定不进项目 JSON），W7a 的画面仍是占位卡。
 
 ## 4. `roll`：只读证据的结构
 
@@ -144,9 +146,11 @@ M0 明确不做/不保证：
 - 不做语义模型分类、不调用图像/语音模型、不抓取论坛。未提供图片/音乐：四幅场景和两位角色是本项目用 Canvas 路径画的原创演示资产；默认成片是静音画面。
 - 这不是完整制作器的验收；它是按批准范围先做出的一条可实际运行、可修改、可回放的 M0 味觉样片。
 
-## 7. 导入扩展的当前实现（W1–W4，2026-12-17 复盘）
+## 7. 导入扩展的当前实现（W1–W4R、W7a，2026-12-17）
 
 - 已能读回 `dice-reel.project/0.1` 项目 JSON；`.txt/.md` 文本按 UTF-8（失败再 GBK/GB18030）导入，2 MB 上限，非文本拒绝且不改当前项目；`.html/.htm` 单文件网页上限 20 MB，经 `DOMParser` → `extractBlocks` → `linearize` 后把文本交给原来的拆解流程，不下载远程图片、不抓网页。
 - `src/core/html-blocks.js` 的 `extractBlocks(doc)` 返回 `{ blocks, floors }`，`linearize(blocks, floors)` 返回 `{ text, assets, floors }`。W4R（2026-12-17，M4 通过）后：先认骨碌碌楼层卡 `[class*="ContentCard_card"][id="floorN"]`（index=楼层号，author=`[class*="AuthorDetails_infoWrapper"] strong`），只从 `[class*="FloorContent_richText"]` 正文根取块，并跳过 `RichTextParagraph_inlineCommentNumber` 与 `RichTextParagraph_menuBtn`；没有卡片时仍走 `article`（`data-floor`/`data-author`）→ `body` 兜底，跳过 nav/footer/script/style/signature 等，`<br>` 保留为换行。真实前 12 楼样本核对：12 层、作者均王子2326、17 张正文图（无头像）、2298 字、17 个占位。**注意：这里的 `author` 是页面上显示的书籍作者，不是楼层作者语义。**
-- **还没持久化**：当前 `handleFile` 只把 `linearize(...).text` 写入原文并拆解，floor/author 等元信息、assets 列表没有进入项目 JSON；`source.floors`、`source.assets`、`source.marks` 不是当前已用字段。W5 经 M4 同意取消；W6 格式、W7 图片绑定时再按实际落地补契约；不要把这些字段当成现在可用的 schema。W7a 的 src 匹配口径须按真实 CDN URL 重定（basename + 内容哈希不适用）。
+- **W7a 的 `project.assets`**：数组元素 `{ id, src, alt, width, height }`，按 image 节点出现顺序/`assetId` 对应。`id` 是 `001`–`999` 字符串；`src`/`alt` 从 HTML 导入的 `linearize(...).assets` 取（没有就 `""`），`width`/`height` 没有就 `null`。旧项目缺这个字段时 `normalizeProject` 补 `[]`。`assets` 可为空，不是渲染必需。floor/author 与其它线性化信息仍不进项目 JSON；`source.floors`、`source.marks` 不是当前字段。
+- **图片绑定只在当前页面会话**：`state.imageBindings` 是内存 Map（assetId→{name,size,type,url}），**不进 project JSON / localStorage**；`loadProject`、刷新后清空并 revoke 旧 blob URL，需重选。W7a 用 `imageMatchKey(src)` 取 pathname 末段去 `~` 后、去扩展名、小写（长度须 ≥6，否则 null）为键；`matchImageNames` 与本地文件名做不区分大小写的**子串**匹配：恰 1 个才自动绑定，多候选算 ambiguous 不猜，0 个 unmatched；手动选图兜底。不下载远程 src，不算内容哈希。已知边界：互为子串的两个 key 或 6 字符的短 key 可能误配；真实样本 key 长 36–40、17 个全唯一，概率极低。`renderer` 在 W7a 仍画占位卡，真实图片上屏属 W7b。
+- W5 经 M4 同意取消；W6 的 `source.marks[]` 格式区间尚未落地，不要把它当成现在可用的 schema。
 - 当前 HTML 导入后 `source.format` 仍是普通项目的 `plain-text`；这份契约的其余字段与不变量不变。

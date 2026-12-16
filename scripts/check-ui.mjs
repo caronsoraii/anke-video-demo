@@ -1,6 +1,7 @@
 // 低成本回归：真实浏览器走关键交互；加 --export 再通过界面导出短片并清理自检产物，加 --import 再验证单文件网页线性化。
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
@@ -239,6 +240,75 @@ try {
     const reopened = JSON.parse(await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1")));
     await ok("打开后的项目与上传的 JSON 逐字段相同（节点、骰值、皮肤、时长都还原）",
       JSON.stringify(reopened) === JSON.stringify(savedProject));
+
+    // W7a 图片绑定：只用自制骨碌碌式 HTML 夹具，不读 samples/ 下的真实样本。
+    const W7A_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP43+AAAARBAcAM0e2RAAAAAElFTkSuQmCC", "base64");
+    const bindingHtml = `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>图片绑定自检</title></head>
+<body>
+<div class="ContentCard_card__fixture" id="floor1">
+  <div class="AuthorDetails_infoWrapper__fixture"><strong>楼主甲</strong></div>
+  <div class="FloorContent_richText__fixture">
+    <img src="https://image.example/old/url-pic-abc123def456.jpg~tplv-4e5doqvu2n-compressed:900:900:q30.webp" alt="">
+    <img src="https://image.example/gululu-default/2022-12-09/55aa66bb-cc77-48dd-99ee-0011223344ff.jpg~tplv-...webp" alt="">
+  </div>
+</div>
+</body></html>`;
+    await page.locator("#fileInput").setInputFiles({
+      name: "图片绑定自检.html",
+      mimeType: "text/html",
+      buffer: Buffer.from(bindingHtml, "utf8")
+    });
+    await page.waitForTimeout(500);
+    const importedBinding = JSON.parse(await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1")));
+    await ok("W7a HTML 导入把两张自制骨碌碌式正文图的 src 保存到项目 assets",
+      importedBinding.assets?.length === 2 &&
+      importedBinding.assets[0].src.includes("url-pic-abc123def456") &&
+      importedBinding.assets[1].src.includes("55aa66bb-cc77-48dd-99ee-0011223344ff"));
+    const beforeBindingCanvas = await hashCanvas();
+    // webkitdirectory 的 setInputFiles 必须传目录（不能传文件 payload）。
+    const bindingFolder = fs.mkdtempSync(path.join(os.tmpdir(), "dice-reel-w7a-"));
+    fs.writeFileSync(path.join(bindingFolder, "另存-url-pic-abc123def456.png"), W7A_PNG);
+    await page.locator("#imageFolderInput").setInputFiles(bindingFolder);
+    await page.waitForTimeout(300);
+    fs.rmSync(bindingFolder, { recursive: true, force: true });
+    const bindingRows = page.locator("#imageBindList .image-bind-row");
+    await ok("W7a 文件夹自动匹配唯一文件名并显示已绑定状态与缩略图",
+      (await page.locator("#imageBindCount").innerText()).includes("1 / 2") &&
+      (await page.locator('#imageBindList img[src^="blob:"]').count()) === 1 &&
+      (await bindingRows.count()) === 2 &&
+      (await bindingRows.nth(0).innerText()).includes("已绑定") &&
+      (await bindingRows.nth(0).innerText()).includes("另存-url-pic-abc123def456.png") &&
+      (await bindingRows.nth(1).innerText()).includes("未绑定"));
+    await ok("W7a 绑定前后画布哈希相同（仍是 W3b 占位卡）",
+      (await hashCanvas()) === beforeBindingCanvas);
+    await page.locator('#imageBindList [data-action="select-image"][data-asset-id="001"]').click();
+    await page.waitForTimeout(200);
+    await ok("W7a 点图片条目跳到对应图片分镜并显示已绑定信息",
+      (await page.locator(".shot-card.is-active").getAttribute("class")).includes("kind-image") &&
+      (await page.locator("#inspectorBody").innerText()).includes("已绑定") &&
+      (await page.locator("#inspectorBody").innerText()).includes("另存-url-pic-abc123def456.png"));
+    await page.click('#inspectorBody [data-action="reveal-source"]');
+    const revealedImage = await page.evaluate(() => {
+      const input = document.querySelector("#sourceInput");
+      return input.value.slice(input.selectionStart, input.selectionEnd);
+    });
+    await ok("W7a 在原文中定位选中图片占位符", revealedImage === "{{img:001}}");
+    const [chooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.locator('#imageBindList [data-action="bind-image"]').nth(1).click()
+    ]);
+    await chooser.setFiles({ name: "手动选图.png", mimeType: "image/png", buffer: W7A_PNG });
+    await page.waitForTimeout(300);
+    await ok("W7a 未匹配的第二张可手动选图兜底绑定",
+      (await page.locator("#imageBindCount").innerText()).includes("2 / 2") &&
+      (await page.locator("#imageBindList").innerText()).includes("手动选图.png"));
+    const boundStored = JSON.parse(await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1")));
+    await ok("W7a 本地绑定只在当前页面会话，不写入项目存储",
+      JSON.stringify(boundStored) === JSON.stringify(importedBinding) &&
+      !JSON.stringify(boundStored).includes("blob:") &&
+      !JSON.stringify(boundStored).includes("手动选图.png"));
   }
   const beforeImage = await hashCanvas();
   await page.locator("#sourceInput").fill("# 占位自检\n\n雨下了整晚。\n{{img:001}}");
@@ -259,7 +329,7 @@ try {
   await ok("图片节点右栏只读，不出现可编辑的类型 / 字幕字段",
     (await page.locator("#fieldKind").count()) === 0 &&
     (await page.locator("#fieldText").count()) === 0 &&
-    (await page.locator("#inspectorBody").innerText()).includes("素材绑定将在后续工单提供"));
+    (await page.locator("#inspectorBody").innerText()).includes("未绑定"));
   const imageCardText = (await page.locator(".shot-card.kind-image").innerText()).replace(/\s+/g, " ");
   await ok("图片镜头时间线卡不再显示空段落",
     imageCardText.includes("图片 {{001}}") &&

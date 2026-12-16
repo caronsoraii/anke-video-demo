@@ -133,4 +133,4 @@
 
 2026-12-17 03:15 复盘：方案已细化并已按工单走过 W1、W2、W3a、W3b、W3c、W4，均通过 M4 审阅；当时 W5 尚未开工，等用户提供真实单文件 HTML 样本。W7a、W7b、W6 未做，W8/W9 在 R2 后按需。
 
-2026-12-17 稍后用户给了骨碌碌书 88 样本（前 12 楼，只存本机）。真实读者页没有 `article`，旧 `extractBlocks` 的 body 兜底会把导航、作者栏、评论数字、头像都吃进去；**W4R** 已按真实 DOM 适配并通过 M4（12 层、作者均王子2326、assets 17、2298 字）。W5 经 M4 同意取消（12 层显示作者全同，只看作者无从区分；去噪已由 W4R 吸收）。下一步 W7a：原「src basename 匹配 + 内容哈希去重」对真实 CDN URL（含 `~` `:`、另存改名、压缩 webp）不可行，派发前重定匹配口径。`handleFile` 只把 `linearize(...).text` 写进原文、floors/assets 还没有持久化；W7 开工时再补设计。数据契约字段（`source.assets`、`source.marks`、`source.floors` 等）也还没有随实现全部写入 DATA-CONTRACT；已在其中的是当前实现现状说明与 `image` 节点补充，后续随 W7 落地再更新，不预写未来 schema。
+2026-12-17 稍后用户给了骨碌碌书 88 样本（前 12 楼，只存本机）。真实读者页没有 `article`，旧 `extractBlocks` 的 body 兜底会把导航、作者栏、评论数字、头像都吃进去；**W4R** 已按真实 DOM 适配并通过 M4（12 层、作者均王子2326、assets 17、2298 字）。W5 经 M4 同意取消（12 层显示作者全同，只看作者无从区分；去噪已由 W4R 吸收）。**W7a 已完成（M4 通过）**：落地字段 `project.assets` 记录 `{id,src,alt,width,height}`；按 src 图片 ID 段在本地文件名子串匹配 + 手动兜底，不做内容哈希；绑定是会话级 `state.imageBindings`（不进项目 JSON/localStorage）；画面仍占位卡。下一步 W7b 真实图片上屏/导出。早期方案里的 `source.assets[]`/`source.marks`/`source.floors` 未按那个名字落地；`source.marks` 仍待 W6，floor/author 仍未进项目 JSON。数据契约已按 W7a 现状更新。

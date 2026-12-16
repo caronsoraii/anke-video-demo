@@ -3,6 +3,7 @@ import { parseSource } from "../core/parser.mjs";
 import { autoDuration, deriveTimeline, formatTime, nodeDuration, shotAt } from "../core/timeline.mjs";
 import { drawFrame } from "./renderer.js";
 import { extractBlocks, linearize } from "../core/html-blocks.js";
+import { matchImageNames } from "../core/image-bindings.js";
 
 const STORAGE_KEY = "dice-reel-demo-project-v1";
 const $ = (selector) => document.querySelector(selector);
@@ -39,7 +40,9 @@ const state = {
   pendingTitle: null,
   exportJobId: null,
   exportTimer: 0,
-  exportBusy: false
+  exportBusy: false,
+  imageBindings: new Map(),
+  bindingTargetId: null
 };
 
 function esc(value) {
@@ -67,6 +70,7 @@ function normalizeProject(project) {
   if (!Array.isArray(project.nodes)) project.nodes = [];
   if (!Array.isArray(project.warnings)) project.warnings = [];
   if (!project.source) project.source = { text: "", paragraphs: project.nodes.length };
+  if (!Array.isArray(project.assets)) project.assets = [];
   return project;
 }
 
@@ -138,6 +142,11 @@ function preferredNodeId(project) {
 }
 
 function loadProject(project, { preserveHistory = false } = {}) {
+  for (const binding of state.imageBindings.values()) {
+    if (binding?.url) URL.revokeObjectURL(binding.url);
+  }
+  state.imageBindings.clear();
+  state.bindingTargetId = null;
   state.project = normalizeProject(project);
   state.timeline = deriveTimeline(state.project);
   if (!preserveHistory) {
@@ -176,6 +185,109 @@ function renderSourceStats() {
     warnings ? `<span class="stat-warn"><strong>${warnings}</strong> 处待核对</span>` : ""
   ].join("");
   $("#evidenceCount").textContent = `${rolls.length} 条`;
+}
+
+/* 左栏：本地图片绑定（只保存在当前页面会话，不进项目数据） */
+
+function isImageFile(file) {
+  return (file.type || "").startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp|svg|avif|ico|tiff?)$/i.test(file.name || "");
+}
+
+function formatFileSize(bytes) {
+  if (!Number.isFinite(bytes)) return "大小未知";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function bindImageFile(id, file) {
+  const previous = state.imageBindings.get(id);
+  if (previous?.url) URL.revokeObjectURL(previous.url);
+  state.imageBindings.set(id, { name: file.name, size: file.size, type: file.type, url: URL.createObjectURL(file) });
+}
+
+function renderImageBindings() {
+  const panel = $("#imageBindPanel");
+  const list = $("#imageBindList");
+  const images = state.project.nodes.filter((node) => node.kind === "image");
+  panel.hidden = images.length === 0;
+  if (images.length === 0) {
+    list.innerHTML = "";
+    $("#imageBindCount").textContent = "已绑定 0 / 0";
+    return;
+  }
+  const selected = state.selectedId ? nodeById(state.selectedId) : null;
+  let bound = 0;
+  list.innerHTML = images.map((node) => {
+    const id = node.assetId;
+    const binding = state.imageBindings.get(id);
+    if (binding) bound += 1;
+    const active = selected?.kind === "image" && selected.id === node.id;
+    const thumb = binding
+      ? `<img class="image-bind-thumb" src="${esc(binding.url)}" alt="${esc(binding.name)}" />`
+      : `<span class="image-bind-thumb image-bind-placeholder" aria-hidden="true">${esc(id)}</span>`;
+    const status = binding ? `已绑定 · ${esc(binding.name)}` : "未绑定";
+    return `<div class="image-bind-row${active ? " is-active" : ""}">
+      <button type="button" class="image-bind-item" data-action="select-image" data-asset-id="${esc(id)}" data-node-id="${esc(node.id)}" title="跳到这个图片分镜">
+        ${thumb}
+        <span class="image-bind-copy"><strong>图片 {{${esc(id)}}}</strong><span class="image-bind-state">${status}</span></span>
+      </button>
+      <div class="image-bind-actions">
+        <button type="button" class="image-bind-button" data-action="bind-image" data-asset-id="${esc(id)}">${binding ? "换一张" : "选择这张图"}</button>
+        ${binding ? `<button type="button" class="image-bind-button" data-action="unbind-image" data-asset-id="${esc(id)}">清除</button>` : ""}
+      </div>
+    </div>`;
+  }).join("");
+  $("#imageBindCount").textContent = `已绑定 ${bound} / ${images.length}`;
+}
+
+function handleImageFolderChange(event) {
+  const files = Array.from(event.target.files || []);
+  event.target.value = "";
+  const images = files.filter(isImageFile);
+  if (images.length === 0) {
+    toast("所选文件夹里没有可用的图片文件（支持 image/* 与常见图片扩展名）。", "warn");
+    return;
+  }
+  const { matched, ambiguous, unmatched } = matchImageNames(state.project.assets, images.map((file) => file.name));
+  let bound = 0;
+  for (const item of matched) {
+    const file = images.find((candidate) => candidate.name === item.name);
+    if (!file) continue;
+    bindImageFile(item.id, file);
+    bound += 1;
+  }
+  renderImageBindings();
+  renderInspector();
+  const manual = ambiguous.length + unmatched.length;
+  const ambiguousNote = ambiguous.length ? `（其中 ${ambiguous.length} 张文件名有歧义）` : "";
+  if (bound === 0) {
+    toast(`已自动绑定 0 张；${manual} 张可手动选择${ambiguousNote}。可点图片条目的“选择这张图”。`, "warn");
+  } else if (manual > 0) {
+    toast(`已自动绑定 ${bound} 张；另有 ${manual} 张可手动选择${ambiguousNote}。`, "info");
+  } else {
+    toast(`已自动绑定 ${bound} 张图片。`, "success");
+  }
+}
+
+function handleImageManualChange(event) {
+  const file = event.target.files?.[0] || null;
+  event.target.value = "";
+  const id = state.bindingTargetId;
+  state.bindingTargetId = null;
+  if (!file) return;
+  if (!id || !state.project.nodes.some((node) => node.kind === "image" && node.assetId === id)) {
+    toast("图片条目已经改变，请重新点“选择这张图”或“换一张”。", "warn");
+    return;
+  }
+  if (!isImageFile(file)) {
+    toast(`“${file.name}”不是图片文件，未绑定。`, "warn");
+    return;
+  }
+  bindImageFile(id, file);
+  renderImageBindings();
+  renderInspector();
+  toast(`已为图片 {{${id}}} 绑定 ${file.name}。`, "success");
 }
 
 function rollFormulaHtml(node) {
@@ -334,6 +446,7 @@ function updateActiveCard() {
   const key = state.selectedId || state.currentShotId || "opening";
   const active = [...$$(".shot-card")].find((el) => (el.dataset.shotId || el.dataset.nodeId) === key);
   if (active) active.classList.add("is-active");
+  renderImageBindings();
 }
 
 function drawNow() {
@@ -563,15 +676,40 @@ function rollInspector(node) {
     <div class="inspector-tip">${ICON.lock}<span>骰点镜头固定在成片中保留。若原文记错了骰点，请回到左侧修改原文后重新拆解；本工具不提供“重掷到满意”的出口。</span></div>`;
 }
 
+function revealSourceForNode(node) {
+  if (!node) return;
+  pausePlayback();
+  const text = sourceInput.value || "";
+  const start = Math.max(0, Math.min(Number.isFinite(node.sourceStart) ? node.sourceStart : 0, text.length));
+  const end = Math.max(start, Math.min(Number.isFinite(node.sourceEnd) ? node.sourceEnd : start, text.length));
+  sourceInput.focus();
+  sourceInput.setSelectionRange(start, end);
+  const style = window.getComputedStyle(sourceInput);
+  const lineHeight = parseFloat(style.lineHeight) || 24;
+  const paddingTop = parseFloat(style.paddingTop) || 12;
+  const lineIndex = text.slice(0, start).split("\n").length - 1;
+  const maxScroll = Math.max(0, sourceInput.scrollHeight - sourceInput.clientHeight);
+  const targetTop = Math.max(0, lineIndex * lineHeight + paddingTop - sourceInput.clientHeight / 3);
+  sourceInput.scrollTop = Math.min(maxScroll, targetTop);
+}
+
 function imageInspector(node) {
+  const binding = state.imageBindings.get(node.assetId);
+  const status = binding ? `已绑定 · ${esc(binding.name)}` : "未绑定";
+  const preview = binding
+    ? `<img class="image-binding-preview" src="${esc(binding.url)}" alt="${esc(binding.name)}" />
+      <div class="image-binding-meta">${esc(formatFileSize(binding.size))} · ${esc(binding.name)}</div>`
+    : "";
   return `<div class="type-summary"><span class="type-badge ${esc(node.kind)}"><i></i>${esc(KIND_LABELS[node.kind])}</span><span class="line-ref">原文第 ${node.line} 行</span></div>
     <div class="lock-card">
-      <div class="lock-card-head">${ICON.lock}<span style="margin:0;border:0;padding:0;color:inherit;font:inherit;letter-spacing:inherit">图片占位符</span><span>只读说明</span></div>
+      <div class="lock-card-head">${ICON.lock}<span style="margin:0;border:0;padding:0;color:inherit;font:inherit;letter-spacing:inherit">图片占位符</span><span>只读编号</span></div>
       <div class="lock-formula" style="font-family:var(--font);font-size:26px">图片 {{${esc(node.assetId)}}}</div>
       <div class="lock-source">图片编号：<code>${esc(node.assetId)}</code> · 原文第 ${node.line} 行</div>
-      <div class="lock-result-line"><i></i><span>素材绑定将在后续工单提供</span></div>
+      <div class="lock-result-line ${binding ? "pass" : ""}"><i></i><span>${status}</span></div>
+      ${preview}
     </div>
-    <p class="lock-note">${ICON.shield}<span>这里只显示只读说明，不提供任何可编辑字段。图片占位符会继续保留在原文与分镜中。</span></p>`;
+    <p class="lock-note">${ICON.shield}<span>图片绑定：可从左侧“选择图片文件夹”按编号自动匹配，也可在条目上手动选择。绑定只保留在当前页面，刷新或更换项目后需重新选择。</span></p>
+    <button type="button" class="button-small image-reveal-button" data-action="reveal-source" data-node-id="${esc(node.id)}">在原文中定位</button>`;
 }
 
 function editableInspector(node) {
@@ -638,6 +776,7 @@ function renderAll() {
   renderSourceStats();
   renderEvidence();
   renderTimeline();
+  renderImageBindings();
   renderInspector();
   updateUndoButtons();
   updateCaption(shotAt(state.timeline, state.time));
@@ -711,7 +850,7 @@ function askDiscardEdits(actionLabel) {
   return window.confirm(`当前项目的展示修改会被替换，然后${actionLabel}。原文本身不会被改写，导出的文件也不会被删除。\n\n继续吗？`);
 }
 
-function splitSource(text, fallbackTitle = null, { skipConfirm = false } = {}) {
+function splitSource(text, fallbackTitle = null, { skipConfirm = false, imageAssets = [] } = {}) {
   if (!String(text).trim()) {
     toast("原文是空的。先放入一段已有安科原文，再拆解为分镜。", "warn");
     return;
@@ -729,6 +868,17 @@ function splitSource(text, fallbackTitle = null, { skipConfirm = false } = {}) {
     toast("没有拆出可上屏的段落。检查原文是否为空，或至少写一行普通文字。", "warn");
     return;
   }
+  const sourceAssets = new Map((Array.isArray(imageAssets) ? imageAssets : []).map((asset) => [asset.id, asset]));
+  project.assets = project.nodes.filter((node) => node.kind === "image").map((node) => {
+    const asset = sourceAssets.get(node.assetId);
+    return {
+      id: node.assetId,
+      src: asset?.src ?? "",
+      alt: asset?.alt ?? "",
+      width: asset?.width ?? null,
+      height: asset?.height ?? null
+    };
+  });
   state.pendingTitle = null;
   state.selectedId = null;
   state.currentShotId = null;
@@ -754,6 +904,7 @@ async function handleFile(file) {
   try {
     const buffer = await file.arrayBuffer();
     let text;
+    let imageAssets = [];
     try {
       text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
     } catch {
@@ -776,13 +927,15 @@ async function handleFile(file) {
       }
       const doc = new DOMParser().parseFromString(text, "text/html");
       const { blocks, floors } = extractBlocks(doc);
-      text = linearize(blocks, floors).text;
+      const result = linearize(blocks, floors);
+      text = result.text;
+      imageAssets = result.assets;
     }
     if (!askDiscardEdits("导入所选原文")) return;
     sourceInput.value = text;
     updateSourceCount();
     const base = file.name.replace(/\.[^.]+$/, "");
-    splitSource(text, base || "导入的安科", { skipConfirm: true });
+    splitSource(text, base || "导入的安科", { skipConfirm: true, imageAssets });
   } catch (error) {
     toast(`文件没有读成功：${error.message}`, "error");
   }
@@ -1009,11 +1162,47 @@ function bindEvents() {
   }, { passive: false });
   $("#timelineEnd").addEventListener("click", () => track.scrollTo({ left: track.scrollWidth, behavior: "smooth" }));
 
+  // 左栏图片绑定：文件夹自动匹配、逐张手动选择、清除与跳到分镜。
+  $("#imageFolderButton").addEventListener("click", () => $("#imageFolderInput").click());
+  $("#imageFolderInput").addEventListener("change", handleImageFolderChange);
+  $("#imageManualInput").addEventListener("change", handleImageManualChange);
+  $("#imageBindList").addEventListener("click", (event) => {
+    const trigger = event.target.closest("[data-action]");
+    if (!trigger) return;
+    const action = trigger.dataset.action;
+    const assetId = trigger.dataset.assetId;
+    if (action === "select-image") {
+      const node = state.project.nodes.find((item) => item.id === trigger.dataset.nodeId)
+        || state.project.nodes.find((item) => item.kind === "image" && item.assetId === assetId);
+      if (node) selectNodeById(node.id, { jump: true });
+      return;
+    }
+    if (action === "bind-image") {
+      state.bindingTargetId = assetId;
+      $("#imageManualInput").click();
+      return;
+    }
+    if (action === "unbind-image") {
+      const binding = state.imageBindings.get(assetId);
+      if (!binding) return;
+      if (binding.url) URL.revokeObjectURL(binding.url);
+      state.imageBindings.delete(assetId);
+      renderImageBindings();
+      renderInspector();
+      toast(`已清除图片 {{${assetId}}} 的本地绑定。`, "info");
+    }
+  });
+
   // 右栏事件委托：任何操作先暂停播放，避免自动换镜覆盖正在编辑的镜头。
   inspectorBody.addEventListener("pointerdown", pausePlayback);
   inspectorBody.addEventListener("focusin", pausePlayback);
   inspectorBody.addEventListener("click", (event) => {
     const action = event.target.closest("[data-action]")?.dataset.action;
+    if (action === "reveal-source") {
+      const node = nodeById(event.target.closest("[data-node-id]")?.dataset.nodeId);
+      if (node) revealSourceForNode(node);
+      return;
+    }
     if (action === "auto-duration") {
       const node = nodeById(state.selectedId);
       if (!node) return;
