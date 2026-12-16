@@ -39,8 +39,9 @@
 | W3a | 图片占位节点（数据层） | 无 | 已完成（2026-12-17，M4 审阅通过） |
 | W3b | 图片占位画面与右栏 | W3a | 已完成（2026-12-17，M4 审阅通过） |
 | W3c | 图片占位小修与断言补强（新增） | W3a、W3b 已完成 | 已完成（2026-12-17，M4 审阅通过） |
-| W4 | 单文件 HTML 线性化 | 无（占位符约定见 W3a） | 已完成（2026-12-17，M4 复审通过） |
-| W5 | 楼层过滤与去噪 | W4 | 待真实样本（下一张） |
+| W4 | 单文件 HTML 线性化 | 无（占位符约定见 W3a） | 已完成；真实样本核对不符，见 W4R 返工 |
+| W4R | W4 返工：骨碌碌读者页楼层与去噪 | W4、真实样本核对 | 待派发（下一张） |
+| W5 | 楼层过滤与去噪 | W4R | 待按真实样本重议（原「只看作者」前提不成立） |
 | W6 | 格式区间 | W4 | 纲要 |
 | W7a | 图片文件夹绑定与位置互跳（仍显示占位卡） | W3b、W4 | 纲要 |
 | W7b | 真实图片预览与导出 | W7a | 纲要 |
@@ -48,9 +49,9 @@
 | W9 | 书签脚本（参考） | W4 | 纲要 |
 | M1 系列 | 解析器规则扩展 | 需要真实样本 | 暂缓 |
 
-2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4；下一步 W5（楼层过滤，待真实样本）→ W7a → W7b → W6；W8/W9 在 R2 之后按需，W6 视真实样本的格式占比可推后。同一时间只跑一张。
+2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4。真实样本到位后实跑发现 W4 的 article/body 假设对骨碌碌读者页不成立：先做 **W4R 返工**（见下），之后 W5 的范围按真实样本重议，再到 W7a → W7b → W6。W8/W9 在 R2 之后按需，W6 视格式占比可推后。同一时间只跑一张。
 
-**2026-12-17 复盘：W5 未开工。** 已向用户索取真实单文件 HTML，用户选择“现在提供样本”，截至 03:15 未收到路径。样本到位后先核对楼层/作者/目录楼/编辑记录的真实结构，再展开 W5 工单；不凭想象写站点规则，也不先开 W7a。另：当前 `handleFile` 只保留 `linearize(...).text`，floors/assets 尚未持久化，W5 需先设计楼层元信息保存与“作者楼层/全量”切换。
+**2026-12-17 真实样本核对（骨碌碌书 88，前 12 楼）。** 用户给出 <https://www.gululu.world/book/88>；规划方把浏览器已渲染的前 12 楼 DOM 存为 `samples/gululu-book88-floor1-12.html`（约 356 KB，只在本机，`.gitignore` 排除 `samples/`）。真实结构：楼层卡 `div[class*="ContentCard_card"][id="floorN"]`，作者 `[class*="AuthorDetails_infoWrapper"] strong`，正文 `[class*="FloorContent_richText"]`（直接子元素为 `RichTextParagraph_container` 与独立 `img`）；段内有 `RichTextParagraph_inlineCommentNumber`（评论数字）与 `RichTextParagraph_menuBtn`（菜单）。现行 `extractBlocks` 实跑：0 个 `article` → body 兜底 → 1 个楼层、author null；文本混入导航/书名/作者/日期/评论数字/`N条评论`；29 张 asset 里 12 张是头像。**因此先 W4R。** 另：12 层显示作者全是「王子2326」，页面作者名/头像每层相同；因此 W5 原「默认只留作者楼层」不能直接按原口径写，W5 范围待与 M4/用户重议。
 
 验收里写的条数一律按“比派发前多 N 条”理解：派发前先跑一遍基线命令，记下条数；完成后条数 = 基线 + N，且全部通过。不要按绝对数字验收，因为别的工单会先加断言。
 
@@ -400,11 +401,90 @@ const result = await page.evaluate(async ({ origin, html }) => {
 
 ---
 
+## W4R 返工：骨碌碌读者页楼层与去噪
+
+**为什么返工**：用户给了真实样本 <https://www.gululu.world/book/88>。规划方只把浏览器已渲染的前 12 楼 DOM 存为 `samples/gululu-book88-floor1-12.html`（本机、已 git 忽略，不入公开仓库）。用现行 `extractBlocks` 实跑：0 个 `article` → 退回 `body`，只得到 1 个楼层（author null）；文本混入站点导航、书名、作者名/日期、每段评论数字、`74条评论`、关注/分享等；29 张图里 12 张是楼层头像。**W4 的“article → body 兜底”在真实站点不成立，按 W4 完成定义返工。**
+
+**真实样本的形态（规划方已核对；执行方不必读真实样本，也不要把它放进代码或夹具）**
+- 楼层卡：`div[class*="ContentCard_card"]`，且 `id="floor1"`、`floor2`……（样本 1–12）。
+- 作者：卡片内 `[class*="AuthorDetails_infoWrapper"] strong` 的文本（例：王子2326）。
+- 正文根：卡片内 `[class*="FloorContent_richText"]`；其直接子元素是 `div[class*="RichTextParagraph_container"]`（里面一个 `<p>`，可含 `b/i/br/span`）与独立 `<img>`。
+- 段内噪声：每个 `p` 末尾有 `<span class="RichTextParagraph_inlineCommentNumber__…">`（含 svg 与评论数字）；每个段落容器还有一个 `div[class*="RichTextParagraph_menuBtn"]`。
+- 卡片还有 `h1` 书名（仅第 1 楼）、头像 `<img>`、`button`「N条评论」、作者栏/日期/`NF` 楼层标——这些都不属于正文。
+- 正文图：`img` 只有 `src,alt,class,loading,resize`，无 width/height，alt 为空；样本 17 张正文图全是独立图片块。
+
+**必读**（只读相关函数）
+- `src/core/html-blocks.js`：`isSkipped`、`walkFloor`、`emitBlock`、`collectParts`、`extractBlocks`（全文 212 行，读这几处即可）。
+- `scripts/check-ui.mjs`：`--import` 分支（约 108–168 行，看现有 7 条断言与 `page.evaluate` 写法）。
+
+**允许改动**：`src/core/html-blocks.js`、`scripts/check-ui.mjs`。不改 `app.js`、`index.html` 或其它文件。
+
+**实施步骤**
+1. `extractBlocks(doc)` 在 `article` 分支之前增加骨碌碌楼层卡分支：
+   - `const cards = Array.from(doc.querySelectorAll('[class*="ContentCard_card"]')).filter((card) => /^floor\d+$/.test(card.id));`
+   - 只有 `cards.length > 0` 才走此分支；否则原来的 article → body 逻辑保持完全不变。
+   - 每个 card 按文档顺序：`index = Number(card.id.slice(5))`；`author = card.querySelector('[class*="AuthorDetails_infoWrapper"] strong')?.textContent.trim() || null`（写等价判断也可以）；先 `floors.push({ index, author })`，即使没有正文根也保留这个楼层。
+   - 正文根 `const rich = card.querySelector('[class*="FloorContent_richText"]')`；有就 `walkFloor(rich, index, blocks, nextId)`。**不要从 card 或 body 走**，否则会把书名、作者栏、头像、按钮吞进来。
+2. `isSkipped(node)` 的类名判定再加两条：`className.includes("RichTextParagraph_inlineCommentNumber")` 或 `className.includes("RichTextParagraph_menuBtn")` 命中就整棵子树跳过。其它规则不动（`svg` 仍跳过；`br` 仍保留换行；独立 img 仍按出现顺序编号）。
+3. 不改 `linearize`，不改函数签名或返回结构。
+4. `scripts/check-ui.mjs` 的 `--import` 分支在 `br` 断言之后、`}` 之前追加一个独立夹具与 4 条断言（不要动 `FIXTURE_HTML` 与已有断言）。夹具用**自制内容**，类名照骨碌碌形态带哈希后缀，至少含：2 个楼层卡、书名 h1、头像、作者栏/日期/楼层标、段落评论数字、菜单按钮、「条评论」按钮、1 张正文独立图。可照下面这份精简：
+
+```html
+<!doctype html><html><body>
+<header>首页 安科 互动小说</header>
+<div class="ContentCard_card__fixture" id="floor7">
+  <h1>书名标题</h1>
+  <div class="AuthorDetails_infoWrapper__fixture"><strong>楼主甲</strong><span>2022-01-22 20:38</span></div>
+  <div class="AuthorDetails_extrasWrapper__fixture"><strong>7F</strong></div>
+  <div class="Avatar_container__fixture"><img src="https://image.example/头像.png" alt=""></div>
+  <div class="FloorContent_richText__fixture">
+    <div class="RichTextParagraph_container__fixture">
+      <p><span>第一段<b>加粗</b>文字</span><span class="RichTextParagraph_inlineCommentNumber__fixture"><span>23</span></span></p>
+      <div class="RichTextParagraph_menuBtn__fixture"><span>菜单</span></div>
+    </div>
+    <img resize="900" src="https://image.example/正文一.png" alt="" loading="lazy">
+    <div class="RichTextParagraph_container__fixture">
+      <p><span>第二段</span><br><span>换行</span><span class="RichTextParagraph_inlineCommentNumber__fixture"><span>4</span></span></p>
+      <div class="RichTextParagraph_menuBtn__fixture"><span>菜单</span></div>
+    </div>
+  </div>
+  <button class="ContentCard_comment__fixture">12条评论</button>
+</div>
+<div class="ContentCard_card__fixture" id="floor8">
+  <div class="AuthorDetails_infoWrapper__fixture"><strong>路人乙</strong><span>2022-01-22 20:39</span></div>
+  <div class="FloorContent_richText__fixture">
+    <div class="RichTextParagraph_container__fixture">
+      <p><span>第三段</span></p>
+      <div class="RichTextParagraph_menuBtn__fixture"><span>菜单</span></div>
+    </div>
+  </div>
+  <button class="ContentCard_comment__fixture">1条评论</button>
+</div>
+</body></html>
+```
+
+   断言 4 条（意思不能放宽；用与现有 `br` 夹具相同的 `page.evaluate` 写法）：
+   - 「骨碌碌式楼层卡按 floor 编号与作者栏提取」：`floors.map(f => f.index).join("|") === "7|8"` 且 `floors.map(f => f.author).join("|") === "楼主甲|路人乙"`。
+   - 「骨碌碌式正文保留段落、加粗文字与 br 换行」：`text === "第一段加粗文字\n\n{{img:001}}\n\n第二段\n换行\n\n第三段"`。
+   - 「骨碌碌式站点控件、作者栏与评论数字不进正文」：`!text.includes("首页") && !text.includes("书名标题") && !text.includes("2022-01-22") && !text.includes("7F") && !text.includes("23") && !text.includes("菜单") && !text.includes("条评论")`。
+   - 「骨碌碌式正文素材只有正文图、不含头像」：`assets.length === 1 && assets[0].src === "https://image.example/正文一.png" && assets[0].origin.floor === 7 && assets[0].origin.offset === text.indexOf("{{img:001}}")`。
+
+**验收**
+- `node --check src/core/html-blocks.js && npm test` → 全部通过、条数不变（基线 19）。
+- `node scripts/check-ui.mjs --import` → 全部通过，比原来多 4 条（25 → 29）。
+- `npm run check:ui` → 全部通过、条数不变（18）。
+- `npm run check:export` → 全部通过、条数不变（18；本单改了共用脚本，必跑）。
+- 规划方另用本机真实样本独立复核（不进仓库）：12 个楼层、floor 1–12、作者均为王子2326、assets 17、正文无导航/作者栏/评论数字/菜单、首段为「(本文已内置自动战斗系统…」。**此步不写进仓库脚本。**
+
+**完成定义**：四条验收全过；只改两个允许文件；原有断言一条没删没改；通用 `article` / `body` 分支不回归。
+
+---
+
 ## 后续工单纲要（前置完成后由规划方展开，暂不派发）
 
 | 编号 | 目标 | 前置 | 关键取舍 |
 |---|---|---|---|
-| W5 | 楼层过滤：默认只留作者楼层，可切回全量；剔除签名档、编辑记录、目录楼 | W4 | 过滤在 `extractBlocks` 之后做，不改线性化 |
+| W5 | 待按真实样本重议：原设想的「默认只留作者楼层，可切回全量」在骨碌碌样本上无法从保存页区分（12 层显示作者全同）；去噪已由 W4R 的站点适配承担 | W4R | 不按失效前提开工；W4R 过审后与 M4 重定 |
 | W6 | 格式区间 `source.marks[]`：加粗、斜体、颜色、居中；人工改过文案的节点标"格式已丢失" | W4 | 区间按字符偏移，落在 `source.text` 上 |
 | W7a | 图片文件夹绑定：`webkitdirectory` 选本地文件夹、绑定数据、内容哈希去重、缩略图、原文位置互跳；画面仍是 W3b 占位卡 | W3b、W4 | 只绑定用户本地文件夹，不下载 HTML 里的远程 `src`；按 `src` basename 匹配 + 内容哈希去重；用文件夹选择而不是 zip，避免引入解压依赖 |
 | W7b | 真实图片预览与导出：绑定后画真图，处理导出前的图片解码时机 | W7a | 验收必须含一次真实短导出；与 W7a 拆开，避免一张工单同时大改数据、交互与渲染 |

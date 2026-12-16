@@ -6,3 +6,6 @@ exports/jobs/
 # 系统杂项
 Thumbs.db
 .DS_Store
+
+# 本机真实样本（不入公开仓库）
+samples/

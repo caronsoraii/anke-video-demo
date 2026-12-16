@@ -1,6 +1,6 @@
 # 交接与精简工作流（新对话先读这页）
 
-> 更新：2026-12-17。现状是 M0 可运行基线；导入工单 W1、W2、W3a、W3b、W3c、W4 已通过自动验收与 M4 审阅。仓库已公开：<https://github.com/caronsoraii/anke-video-demo>。制作计划已重审（见 `docs/ROADMAP.md`）：近期只走 R1「真帖导入」线——下一张 W5 未开工（等真实单文件 HTML 样本；用户表示将提供，截至 03:15 未收到路径）→ W7a → W7b → W6；W4 为合成夹具验收；一次派一张，不铺开 M1–M5。  
+> 更新：2026-12-17。现状是 M0 可运行基线；导入工单 W1、W2、W3a、W3b、W3c、W4 已通过自动验收与 M4 审阅。仓库已公开：<https://github.com/caronsoraii/anke-video-demo>。制作计划见 `docs/ROADMAP.md`：**真实样本已到位（骨碌碌书 88 前 12 楼，只存本机）**，实跑发现 W4 的 article/body 假设不成立，下一张是 **W4R 返工**（骨碌碌读者页适配）→ 之后按重议的 W5 → W7a → W7b → W6；一次派一张，不铺开 M1–M5。  
 > 给接手的助手：**默认只先读本页 + 用户这一轮的新要求**。不用通读 README、数据契约、进程长文、旧对话或全部截图；需要哪一项再用 `rg`/`read` 取那几行。本页是唯一最小上下文入口。
 
 ## 现在到哪、什么是基线
@@ -14,9 +14,17 @@
 
 - 截至核对：W1、W2、W3a、W3b、W3c、W4 均通过 M4；`main` = `origin/main` = `f21488f`，工作树干净；`npm test` 19/19、`check:ui` 18、`--import` 25、`check:export` 18。
 - **R1 还没闭环**：剩余 W5 → W7a → W7b → W6 未做（W6 视真实样本格式占比可推后）；W4 的 HTML 断言全是合成夹具，真样本到位后必须复核容器（article→body）与跳过规则，不符返工。R1 只承诺 1–3 分钟片段导出。
-- **W5 未开工**：已向用户索取真实单文件 HTML，用户选“现在提供样本”，截至复盘尚未收到路径。真实站点结构核对后再展开 W5。W4 的 `linearize` 返回 floors/assets，但当前 `handleFile` 只把 `text` 放入 `sourceInput`，**楼层元信息没有持久化进项目，也没有“作者楼层/全量”开关**；W5 要一并设计。
+- **W5 未开工（03:15 复盘原记录；之后真实样本已到位，见下节）**：W4 的 `linearize` 返回 floors/assets，但当前 `handleFile` 只把 `text` 放入 `sourceInput`，**楼层元信息没有持久化进项目，也没有“作者楼层/全量”开关**。样本到位后先 W4R，W5 范围重议。
 - M4 首审退回 W1/W2/W4 均已修并复审通过；无未关闭必须项。非阻塞清单见本页下方；W7 前优先修 `origin.offset` 的 `indexOf`、data URI→basename 口径和 image 断言欠账。
 - **下一步建议**：先拿真样本做结构核对 → 细化并验收 W5 → W7a → W7b（含真实短导出）→ W6（视格式占比）。R1 完成前不扩 M1–M5；R2 先做坏节点校验回滚与 localStorage 配额等数据安全。本轮只复盘文档，未开新工单。
+
+## 2026-12-17 真实样本核对（骨碌碌书 88，前 12 楼）
+
+- 用户给出 <https://www.gululu.world/book/88>。规划方把浏览器已渲染的前 12 楼 DOM 保存为 `samples/gululu-book88-floor1-12.html`（约 356 KB，**只在本机，`.gitignore` 的 `samples/` 排除，不入公开仓库**）。用户明确：只是给个例子，**不要再拉更多楼层**。
+- 真实结构：无 `article`、无 `data-floor/data-author`。楼层卡 `div[class*="ContentCard_card"][id="floorN"]`；作者 `[class*="AuthorDetails_infoWrapper"] strong`；正文在 `[class*="FloorContent_richText"]`，直接子元素为 `div[class*="RichTextParagraph_container"]`（内有一个 `<p>`，可含 `b/i/br`）与独立 `img`。段内的 `RichTextParagraph_inlineCommentNumber`（评论数字）、`RichTextParagraph_menuBtn`（菜单）是噪声；头像、书名 h1、日期、楼层标、`N条评论`按钮都不属于正文。正文图只有 `src/alt/class/loading/resize`，无 width/height。
+- 现行 `extractBlocks` 实跑：0 `article` → body 兜底 → **仅 1 个楼层（author null）**、文本 2747 字混入「目录章节…」/作者/日期/评论数字/`74条评论`；29 个 asset 里 12 个是各楼头像，正文图实为 17 张。**W4 按完成定义返工 = W4R（下一张，见 WORK-ORDERS）。**
+- W5 原「默认只留作者楼层、可切全量」的前提不成立：12 层页面显示的作者名与头像全相同（王子2326），保存页无从区分；签名档/编辑记录也没见到，目录是模态层。去噪由 W4R 的站点适配吸收。**W5 范围待 W4R 过审后与 M4 重议，不按旧口径开工。**
+- 本轮未改代码；下一步 W4R。
 
 ## 最小验收阶梯（由便宜到贵，跑够用就停）
 
