@@ -12,7 +12,9 @@ function tagName(node) {
 function isSkipped(node) {
   if (SKIP_TAGS.has(tagName(node))) return true;
   const className = node.getAttribute("class") || "";
-  return className.includes("signature");
+  return className.includes("signature") ||
+    className.includes("RichTextParagraph_inlineCommentNumber") ||
+    className.includes("RichTextParagraph_menuBtn");
 }
 
 function toDimension(img, name) {
@@ -114,8 +116,17 @@ export function extractBlocks(doc) {
     return String(sequence).padStart(3, "0");
   };
 
+  const cards = Array.from(doc.querySelectorAll('[class*="ContentCard_card"]')).filter((card) => /^floor\d+$/.test(card.id));
   const articles = Array.from(doc.querySelectorAll("article"));
-  if (articles.length > 0) {
+  if (cards.length > 0) {
+    cards.forEach((card) => {
+      const index = Number(card.id.slice(5));
+      const author = card.querySelector('[class*="AuthorDetails_infoWrapper"] strong')?.textContent.trim() || null;
+      floors.push({ index, author });
+      const rich = card.querySelector('[class*="FloorContent_richText"]');
+      if (rich) walkFloor(rich, index, blocks, nextId);
+    });
+  } else if (articles.length > 0) {
     articles.forEach((article, order) => {
       const raw = article.getAttribute("data-floor");
       let index = order + 1;

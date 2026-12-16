@@ -1,6 +1,6 @@
 # 交接与精简工作流（新对话先读这页）
 
-> 更新：2026-12-17。现状是 M0 可运行基线；导入工单 W1、W2、W3a、W3b、W3c、W4 已通过自动验收与 M4 审阅。仓库已公开：<https://github.com/caronsoraii/anke-video-demo>。制作计划见 `docs/ROADMAP.md`：**真实样本已到位（骨碌碌书 88 前 12 楼，只存本机）**，实跑发现 W4 的 article/body 假设不成立，下一张是 **W4R 返工**（骨碌碌读者页适配）→ 之后按重议的 W5 → W7a → W7b → W6；一次派一张，不铺开 M1–M5。  
+> 更新：2026-12-17。现状是 M0 可运行基线；导入工单 W1、W2、W3a、W3b、W3c、W4、W4R 已通过验收与 M4 审阅。仓库已公开：<https://github.com/caronsoraii/anke-video-demo>。制作计划见 `docs/ROADMAP.md`：**真实样本已到位（骨碌碌书 88 前 12 楼，只存本机）**，W4R 已通过；**W5 经 M4 同意取消**；下一张 **W7a 图片文件夹绑定**，但派发前必须按真实样本重定匹配口径（CDN src 的 basename 不可用、压缩 webp 哈希对不上；见下）→ W7b → W6；一次派一张，不铺开 M1–M5。  
 > 给接手的助手：**默认只先读本页 + 用户这一轮的新要求**。不用通读 README、数据契约、进程长文、旧对话或全部截图；需要哪一项再用 `rg`/`read` 取那几行。本页是唯一最小上下文入口。
 
 ## 现在到哪、什么是基线
@@ -12,19 +12,26 @@
 
 ## 2026-12-17 复盘（03:15）
 
+> 以下是 03:15 复盘原记录；当天真实样本到位后 W4R 已通过、W5 经 M4 同意取消，以本节下方的「W4R 通过」段为准。
+
 - 截至核对：W1、W2、W3a、W3b、W3c、W4 均通过 M4；`main` = `origin/main` = `f21488f`，工作树干净；`npm test` 19/19、`check:ui` 18、`--import` 25、`check:export` 18。
 - **R1 还没闭环**：剩余 W5 → W7a → W7b → W6 未做（W6 视真实样本格式占比可推后）；W4 的 HTML 断言全是合成夹具，真样本到位后必须复核容器（article→body）与跳过规则，不符返工。R1 只承诺 1–3 分钟片段导出。
 - **W5 未开工（03:15 复盘原记录；之后真实样本已到位，见下节）**：W4 的 `linearize` 返回 floors/assets，但当前 `handleFile` 只把 `text` 放入 `sourceInput`，**楼层元信息没有持久化进项目，也没有“作者楼层/全量”开关**。样本到位后先 W4R，W5 范围重议。
-- M4 首审退回 W1/W2/W4 均已修并复审通过；无未关闭必须项。非阻塞清单见本页下方；W7 前优先修 `origin.offset` 的 `indexOf`、data URI→basename 口径和 image 断言欠账。
+- M4 首审退回 W1/W2/W4 均已修并复审通过；无未关闭必须项。非阻塞清单见本页下方；W7 前优先修 `origin.offset` 的 `indexOf`、image 断言欠账，并按真实样本重定 W7a 匹配口径。
 - **下一步建议**：先拿真样本做结构核对 → 细化并验收 W5 → W7a → W7b（含真实短导出）→ W6（视格式占比）。R1 完成前不扩 M1–M5；R2 先做坏节点校验回滚与 localStorage 配额等数据安全。本轮只复盘文档，未开新工单。
 
 ## 2026-12-17 真实样本核对（骨碌碌书 88，前 12 楼）
 
 - 用户给出 <https://www.gululu.world/book/88>。规划方把浏览器已渲染的前 12 楼 DOM 保存为 `samples/gululu-book88-floor1-12.html`（约 356 KB，**只在本机，`.gitignore` 的 `samples/` 排除，不入公开仓库**）。用户明确：只是给个例子，**不要再拉更多楼层**。
 - 真实结构：无 `article`、无 `data-floor/data-author`。楼层卡 `div[class*="ContentCard_card"][id="floorN"]`；作者 `[class*="AuthorDetails_infoWrapper"] strong`；正文在 `[class*="FloorContent_richText"]`，直接子元素为 `div[class*="RichTextParagraph_container"]`（内有一个 `<p>`，可含 `b/i/br`）与独立 `img`。段内的 `RichTextParagraph_inlineCommentNumber`（评论数字）、`RichTextParagraph_menuBtn`（菜单）是噪声；头像、书名 h1、日期、楼层标、`N条评论`按钮都不属于正文。正文图只有 `src/alt/class/loading/resize`，无 width/height。
-- 现行 `extractBlocks` 实跑：0 `article` → body 兜底 → **仅 1 个楼层（author null）**、文本 2747 字混入「目录章节…」/作者/日期/评论数字/`74条评论`；29 个 asset 里 12 个是各楼头像，正文图实为 17 张。**W4 按完成定义返工 = W4R（下一张，见 WORK-ORDERS）。**
-- W5 原「默认只留作者楼层、可切全量」的前提不成立：12 层页面显示的作者名与头像全相同（王子2326），保存页无从区分；签名档/编辑记录也没见到，目录是模态层。去噪由 W4R 的站点适配吸收。**W5 范围待 W4R 过审后与 M4 重议，不按旧口径开工。**
-- 本轮未改代码；下一步 W4R。
+- 旧 `extractBlocks` 实跑：0 `article` → body 兜底 → **仅 1 个楼层（author null）**、文本 2747 字混入「目录章节…」/作者/日期/评论数字/`74条评论`；29 个 asset 里 12 个是各楼头像，正文图实为 17 张。**W4 返工 = W4R（已完成，M4 通过，见下节）。**
+- W5 经 M4 同意取消：12 层页面显示的作者名与头像全相同（王子2326），保存页无从区分；签名档/编辑记录也没见到，目录是模态层。原「默认只留作者楼层/可切全量」前提不成立，去噪已由 W4R 的站点适配吸收。**不再派发 W5；下一张 W7a，派发前先重定匹配口径。**
+
+## 2026-12-17 W4R 通过（骨碌碌读者页适配）
+
+- 改动：`src/core/html-blocks.js` 在 `article` 分支前加 cards 分支（`[class*="ContentCard_card"]` + `/^floor\d+$/`；`index=Number(id.slice(5))`；作者取 `[class*="AuthorDetails_infoWrapper"] strong`；只从 `[class*="FloorContent_richText"]` 当正文根）、`isSkipped` 增 `RichTextParagraph_inlineCommentNumber` 与 `RichTextParagraph_menuBtn` 整棵跳过；`linearize` 与 article/body 分支未动。`scripts/check-ui.mjs` 的 `--import` 在 br 后新增自制骨碌碌夹具 4 条断言（`--import` 25 → 29）。工单里我原写的预期文本块间 `\n\n` 是笔误，执行方按规则 8 上报，已改为块间 `\n`、楼层间 `\n\n`。**M4 审阅通过，无必须项。**
+- 验证：`node --check` 两文件过；`node --test --test-isolation=none tests/parser.test.mjs tests/server.test.mjs`（TEMP 指向可写目录）19/19；用 Playwright MCP 按同页面同夹具重放 `--import` 逻辑 11/11（原 6 + br 1 + 新 4），按同一顺序重放默认界面 18/18，均无页面脚本错误。**本会话沙箱拦截 Node 子进程（spawn EPERM）**：仓库自带 `--import`/`check:ui` 未能整脚本起浏览器；`check:export` 也跑不成（到 #exportStart 后服务端返回 500「导出没有启动：服务端错误：spawn EPERM」），不是断言失败。上一轮整跑基线 19/25/18/18 仍在；**下次在有权限环境补跑一次，尤其 check:export**（M4 也建议）。
+- 真实样本独立复核（本机）：12 层、index 1..12、作者均王子2326、assets 17 全是正文图（无头像）、文本 2298 字、17 个 `{{img:NNN}}`、区间首尾相接且等于界面 sourceInput；界面导入拆出 90 段内容 / 10 段对白 / 8 条骰点。独立解析核对：17 张 src 全唯一、段落容器内 img=0（全为独立图块）。样本与临时文件未入库、临时 4321 服务已停。
 
 ## 最小验收阶梯（由便宜到贵，跑够用就停）
 
@@ -33,7 +40,7 @@
 | 0 语法/纯文档 | `node --check 改动文件.mjs` | 只动注释、文档、日志措辞时；纯文档无需测试 |
 | 1 自动单测 | `npm test`（约 0.3 秒，当前 19 条：解析/时间线/本地服务） | 改 `src/core` 或 `src/server.mjs` 后必跑 |
 | 2 界面冒烟 | `npm run check:ui`（约数秒，当前 18 条断言，无截图） | 改 UI、交互、样式行为后；也可作为开工前健康检查 |
-| 2b HTML 线性化 | `node scripts/check-ui.mjs --import`（当前 25 条 = 默认 18 + 7 条合成夹具） | 改 `src/core/html-blocks.js` 或 HTML 导入接线后；仍需真样本复核 |
+| 2b HTML 线性化 | `node scripts/check-ui.mjs --import`（当前 29 条 = 默认 18 + 7 条通用夹具 + 4 条骨碌碌式夹具） | 改 `src/core/html-blocks.js` 或 HTML 导入接线后；真实样本（前 12 楼本机）已核对 |
 | 3 真实短导出 | `npm run check:export`（当前 18 条，含 1280×720/11.6s 真导出、回放、下载与自清理） | 改 `renderer.js`、Canvas 美术、导出流程后 |
 | 4 人工看图/成片 | 只截**一张**改动后画面；成片只抽受影响的关键帧或一张精简总览 | 仅在视觉确需人判时；不要把每张 1080p 图都 read 进上下文 |
 | 5 全片重渲染 | `npm run export:demo`（本机约 105 秒，输出约 40 条进度） | 只在要更新最终 1080p 交付时；中间别反复全渲染 |
@@ -94,12 +101,14 @@ W1–W4 已用两轮只读探测（子代理 `deepseek-official/deepseek-flash`�
 - [ ] 下次真要改某个大函数时，再顺手把该函数抽成逻辑段/导出可测小函数；不要为“看起来整齐”全量拆文件或大改架构。
 - [ ] 若某条验收开始反复人工看，就只给 `scripts/check-ui.mjs` 加一条断言，比截图便宜。
 - [ ] 如果用户要新功能：先确认是否值得放弃/延后哪项，先做最短垂直切片，再按上面的阶梯验证；不默认恢复“大而全里程碑冲刺”。
-- [x] 导入方向已立项并重审：工单在 `docs/WORK-ORDERS.md`；W1、W2、W3a、W3b、W3c、W4 已完成。2026-12-17 重审后剩余顺序为 W5 → W7a → W7b → W6（W7 拆 a/b；W8/W9 在 R2 后按需）；仍一次一张、等用户点名。
+- [x] 导入方向已立项并重审：工单在 `docs/WORK-ORDERS.md`；W1、W2、W3a、W3b、W3c、W4、W4R 已完成；W5 经 M4 同意取消。下一张 **W7a**（派发前先重定匹配口径）→ W7b → W6（W8/W9 在 R2 后按需）；仍一次一张、等用户点名。
 - [ ] W1 审阅非阻塞建议（未做，待点名）：成功提示标题兜底、读文件错误文案区分、坏节点校验与回滚、12 MB 配额说明、跨项目 `selectedId` 回落断言、自动保存改轮询。
 - [ ] W2 审阅非阻塞建议（未做）：UTF-16 BOM 友好解码；UTF-8 分支也检查纯 ASCII 二进制。不要删 `\uFFFD` 内容检查（能抓纯中文 UTF-16LE）；「无法识别这份文件的编码」分支保留用于运行环境不支持 gb18030 的情形。
 - [x] W3c 已收口 W3a/W3b 三条非阻塞欠账：`{{img:000}}` 口径（001–999 才算 image）、时间线 image 卡标题/footer、用 `ctx.fillText` 捕获断言占位卡文案。仍未纳入：image 的 3.2 秒 / onScreen / `KIND_LABELS.image` 断言、占位卡 `drawSceneTag`。右栏只读断言已通过。
 - [ ] W3c 审阅非阻塞建议（未做）：在 W4/W5 的 UI 文案或帮助里注明「图片编号从 001 起」；补 1 条 image 的 3.2 秒 / onScreen / 无 warning / `KIND_LABELS.image` 断言（W4 已过、仍未做，建议 W7 前）；`fillText` 包装不还原、记录会增长（测试量小，后续可限制或清零）；`imageCardText` 断言与卡片结构耦合，改结构要同步。
-- [ ] W4 审阅非阻塞（未做）：`toDimension` 的空串/空白口径改 `null`；跳过的 `article` 自身/在 nav、footer 内及是否保留楼层元信息；`origin.offset` 用 `indexOf`（W7 前修）；孤儿 floor 不发 assets；嵌套 article 去重；重复 `data-floor` 的区间；data URI 图片与 W7 basename 匹配须真样本确认；HTML `handleFile` 分支缺持久断言；20 MB 解析耗时与 localStorage 配额提示。
+- [ ] W4 审阅非阻塞（未做）：`toDimension` 的空串/空白口径改 `null`；跳过的 `article` 自身/在 nav、footer 内及是否保留楼层元信息；`origin.offset` 用 `indexOf`（W7 前修）；孤儿 floor 不发 assets；嵌套 article 去重；重复 `data-floor` 的区间；HTML `handleFile` 分支缺持久断言；20 MB 解析耗时与 localStorage 配额提示。data URI 匹配口径已知不适用骨碌碌 CDN src（见下）。
+- [ ] W4R 审阅非阻塞（未做）：站点适配规则目前硬编码进 `html-blocks.js` 的 `isSkipped` / `extractBlocks`，以后站点多了再集中（现在不重构）；`id` 不匹配 `floorN`（如 `floor-7`/`post-7`）的卡片会被过滤后静默走 body 兜底吞噪声，以后考虑可感知提示或明确失败；作者 `author` 在骨碌碌是「书籍作者」（12 层全同）不是楼层作者，下游不要当楼层作者用。
+- [ ] **W7a 派发前必须先重定匹配口径**（M4 2026-12-17 核对）：骨碌碌正文图 src 是 CDN URL（如 `...url-pic-931e...jpg~tplv-4e5doqvu2n-compressed:900:900:q30.webp`），basename 含 `~` `:`（Windows 非法文件名字符）、浏览器另存会改名，**src basename 匹配不可行**；CDN 返回压缩 webp，与另存原图字节不同，**内容哈希去重也对不上**。建议按 src 里的图片 ID 段（`pic-<hash>` / `<uuid>`）在本地文件名中做子串匹配 + 手动绑定兜底；17 张 src 全唯一、全是独立图块。还需确认用户能否拿到与 src 对应的本地图片（另存 images/ 文件名会被改写），拿不到就先做手动绑定而非文件夹批量匹配。
 - [ ] R1 风险：W4 的 HTML 分支上限 20 MB，`source.text` 全文进项目 JSON；自动保存可能触 localStorage 配额（界面有提示但用户未必注意），R2 与坏节点校验一并处理。
 
 ## 新对话可直接这样说

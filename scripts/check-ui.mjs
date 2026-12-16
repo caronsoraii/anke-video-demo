@@ -165,6 +165,61 @@ try {
     await ok("单文件网页的 br 保留为换行",
       brResult.text.includes("角色甲：台词\n角色乙：台词") &&
       brResult.text.includes("甲\n\n乙"));
+    const gululuHtml = `<!doctype html><html><body>
+<header>首页 安科 互动小说</header>
+<div class="ContentCard_card__fixture" id="floor7">
+  <h1>书名标题</h1>
+  <div class="AuthorDetails_infoWrapper__fixture"><strong>楼主甲</strong><span>2022-01-22 20:38</span></div>
+  <div class="AuthorDetails_extrasWrapper__fixture"><strong>7F</strong></div>
+  <div class="Avatar_container__fixture"><img src="https://image.example/头像.png" alt=""></div>
+  <div class="FloorContent_richText__fixture">
+    <div class="RichTextParagraph_container__fixture">
+      <p><span>第一段<b>加粗</b>文字</span><span class="RichTextParagraph_inlineCommentNumber__fixture"><span>23</span></span></p>
+      <div class="RichTextParagraph_menuBtn__fixture"><span>菜单</span></div>
+    </div>
+    <img resize="900" src="https://image.example/正文一.png" alt="" loading="lazy">
+    <div class="RichTextParagraph_container__fixture">
+      <p><span>第二段</span><br><span>换行</span><span class="RichTextParagraph_inlineCommentNumber__fixture"><span>4</span></span></p>
+      <div class="RichTextParagraph_menuBtn__fixture"><span>菜单</span></div>
+    </div>
+  </div>
+  <button class="ContentCard_comment__fixture">12条评论</button>
+</div>
+<div class="ContentCard_card__fixture" id="floor8">
+  <div class="AuthorDetails_infoWrapper__fixture"><strong>路人乙</strong><span>2022-01-22 20:39</span></div>
+  <div class="FloorContent_richText__fixture">
+    <div class="RichTextParagraph_container__fixture">
+      <p><span>第三段</span></p>
+      <div class="RichTextParagraph_menuBtn__fixture"><span>菜单</span></div>
+    </div>
+  </div>
+  <button class="ContentCard_comment__fixture">1条评论</button>
+</div>
+</body></html>`;
+    const gululuResult = await page.evaluate(async ({ origin, html }) => {
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const mod = await import(origin + "/src/core/html-blocks.js");
+      const { blocks, floors } = mod.extractBlocks(doc);
+      return mod.linearize(blocks, floors);
+    }, { origin, html: gululuHtml });
+    await ok("骨碌碌式楼层卡按 floor 编号与作者栏提取",
+      gululuResult.floors.map((floor) => floor.index).join("|") === "7|8" &&
+      gululuResult.floors.map((floor) => floor.author).join("|") === "楼主甲|路人乙");
+    await ok("骨碌碌式正文保留段落、加粗文字与 br 换行",
+      gululuResult.text === "第一段加粗文字\n{{img:001}}\n第二段\n换行\n\n第三段");
+    await ok("骨碌碌式站点控件、作者栏与评论数字不进正文",
+      !gululuResult.text.includes("首页") &&
+      !gululuResult.text.includes("书名标题") &&
+      !gululuResult.text.includes("2022-01-22") &&
+      !gululuResult.text.includes("7F") &&
+      !gululuResult.text.includes("23") &&
+      !gululuResult.text.includes("菜单") &&
+      !gululuResult.text.includes("条评论"));
+    await ok("骨碌碌式正文素材只有正文图、不含头像",
+      gululuResult.assets.length === 1 &&
+      gululuResult.assets[0].src === "https://image.example/正文一.png" &&
+      gululuResult.assets[0].origin.floor === 7 &&
+      gululuResult.assets[0].origin.offset === gululuResult.text.indexOf("{{img:001}}"));
   }
   if (!withExport) {
     const [download] = await Promise.all([page.waitForEvent("download"), page.click("#saveButton")]);

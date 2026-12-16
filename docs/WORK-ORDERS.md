@@ -40,18 +40,18 @@
 | W3b | 图片占位画面与右栏 | W3a | 已完成（2026-12-17，M4 审阅通过） |
 | W3c | 图片占位小修与断言补强（新增） | W3a、W3b 已完成 | 已完成（2026-12-17，M4 审阅通过） |
 | W4 | 单文件 HTML 线性化 | 无（占位符约定见 W3a） | 已完成；真实样本核对不符，见 W4R 返工 |
-| W4R | W4 返工：骨碌碌读者页楼层与去噪 | W4、真实样本核对 | 待派发（下一张） |
-| W5 | 楼层过滤与去噪 | W4R | 待按真实样本重议（原「只看作者」前提不成立） |
+| W4R | W4 返工：骨碌碌读者页楼层与去噪 | W4、真实样本核对 | 已完成（2026-12-17，M4 审阅通过） |
+| W5 | 楼层过滤与去噪 | — | 已取消（2026-12-17，M4 同意：前提失效，去噪已由 W4R 吸收） |
 | W6 | 格式区间 | W4 | 纲要 |
-| W7a | 图片文件夹绑定与位置互跳（仍显示占位卡） | W3b、W4 | 纲要 |
+| W7a | 图片文件夹绑定与位置互跳（仍显示占位卡） | W3b、W4、W4R | 下一张；派发前须按真实样本重定匹配口径 |
 | W7b | 真实图片预览与导出 | W7a | 纲要 |
 | W8 | 链接取页（参考） | W4 | 纲要 |
 | W9 | 书签脚本（参考） | W4 | 纲要 |
 | M1 系列 | 解析器规则扩展 | 需要真实样本 | 暂缓 |
 
-2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4。真实样本到位后实跑发现 W4 的 article/body 假设对骨碌碌读者页不成立：先做 **W4R 返工**（见下），之后 W5 的范围按真实样本重议，再到 W7a → W7b → W6。W8/W9 在 R2 之后按需，W6 视格式占比可推后。同一时间只跑一张。
+2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4 → W4R。W4R 后 M4 同意 **取消 W5**（原「只看作者楼层」前提不成立，去噪已由 W4R 吸收）；**下一张 W7a**（派发前必须按真实样本重定匹配口径）→ W7b → W6。W8/W9 在 R2 之后按需，W6 视格式占比可推后。同一时间只跑一张。
 
-**2026-12-17 真实样本核对（骨碌碌书 88，前 12 楼）。** 用户给出 <https://www.gululu.world/book/88>；规划方把浏览器已渲染的前 12 楼 DOM 存为 `samples/gululu-book88-floor1-12.html`（约 356 KB，只在本机，`.gitignore` 排除 `samples/`）。真实结构：楼层卡 `div[class*="ContentCard_card"][id="floorN"]`，作者 `[class*="AuthorDetails_infoWrapper"] strong`，正文 `[class*="FloorContent_richText"]`（直接子元素为 `RichTextParagraph_container` 与独立 `img`）；段内有 `RichTextParagraph_inlineCommentNumber`（评论数字）与 `RichTextParagraph_menuBtn`（菜单）。现行 `extractBlocks` 实跑：0 个 `article` → body 兜底 → 1 个楼层、author null；文本混入导航/书名/作者/日期/评论数字/`N条评论`；29 张 asset 里 12 张是头像。**因此先 W4R。** 另：12 层显示作者全是「王子2326」，页面作者名/头像每层相同；因此 W5 原「默认只留作者楼层」不能直接按原口径写，W5 范围待与 M4/用户重议。
+**2026-12-17 真实样本核对（骨碌碌书 88，前 12 楼）。** 用户给出 <https://www.gululu.world/book/88>；规划方把浏览器已渲染的前 12 楼 DOM 存为 `samples/gululu-book88-floor1-12.html`（约 356 KB，只在本机，`.gitignore` 排除 `samples/`）。真实结构：楼层卡 `div[class*="ContentCard_card"][id="floorN"]`，作者 `[class*="AuthorDetails_infoWrapper"] strong`，正文 `[class*="FloorContent_richText"]`（直接子元素为 `RichTextParagraph_container` 与独立 `img`）；段内有 `RichTextParagraph_inlineCommentNumber`（评论数字）与 `RichTextParagraph_menuBtn`（菜单）。旧 `extractBlocks` 实跑：0 个 `article` → body 兜底 → 1 个楼层、author null；文本混入导航/书名/作者/日期/评论数字/`N条评论`；29 张 asset 里 12 张是头像。**因此做 W4R，已完成并通过 M4。** 另：12 层显示作者全是「王子2326」，页面作者名/头像每层相同；**M4 2026-12-17 判定取消 W5，直接做 W7a。**
 
 验收里写的条数一律按“比派发前多 N 条”理解：派发前先跑一遍基线命令，记下条数；完成后条数 = 基线 + N，且全部通过。不要按绝对数字验收，因为别的工单会先加断言。
 
@@ -465,7 +465,7 @@ const result = await page.evaluate(async ({ origin, html }) => {
 
    断言 4 条（意思不能放宽；用与现有 `br` 夹具相同的 `page.evaluate` 写法）：
    - 「骨碌碌式楼层卡按 floor 编号与作者栏提取」：`floors.map(f => f.index).join("|") === "7|8"` 且 `floors.map(f => f.author).join("|") === "楼主甲|路人乙"`。
-   - 「骨碌碌式正文保留段落、加粗文字与 br 换行」：`text === "第一段加粗文字\n\n{{img:001}}\n\n第二段\n换行\n\n第三段"`。
+   - 「骨碌碌式正文保留段落、加粗文字与 br 换行」：`text === "第一段加粗文字\n{{img:001}}\n第二段\n换行\n\n第三段"`（按 W4 原规则：块与块之间一个 `\n`，楼层与楼层之间 `\n\n`；2026-12-17 规划方修正原工单笔误，不改 `linearize`）。
    - 「骨碌碌式站点控件、作者栏与评论数字不进正文」：`!text.includes("首页") && !text.includes("书名标题") && !text.includes("2022-01-22") && !text.includes("7F") && !text.includes("23") && !text.includes("菜单") && !text.includes("条评论")`。
    - 「骨碌碌式正文素材只有正文图、不含头像」：`assets.length === 1 && assets[0].src === "https://image.example/正文一.png" && assets[0].origin.floor === 7 && assets[0].origin.offset === text.indexOf("{{img:001}}")`。
 
@@ -478,19 +478,25 @@ const result = await page.evaluate(async ({ origin, html }) => {
 
 **完成定义**：四条验收全过；只改两个允许文件；原有断言一条没删没改；通用 `article` / `body` 分支不回归。
 
+**审阅记录（2026-12-17）**：M4 结论**通过，无必须项**。它用自建 DOM 桩独立复算新 4 条 + 原 6 条 + br 1 条，并用 Python 独立解析本机真实样本交叉核对（12 个卡片、12 个 richText、作者唯一「王子2326」、正文图 17 张 src 全唯一、段落容器 101 个、段落容器内 img=0、卡片内非正文 img 12 张只有 1 个头像 src）。M4 非阻塞：站点规则硬编码进 `html-blocks.js`（以后站点多了再集中，现在不重构）；`id` 不匹配 `floorN` 的卡片会被过滤后静默走 body 兜底吞噪声（以后考虑可感知提示，至少记行为）；`author` 在骨碌碌实际是「书籍作者」不是楼层作者，下游别误用；本会话整脚本未跑，建议有权限环境补跑一次，尤其 `check:export`。
+
+**验证环境记录**：本会话沙箱拦截 Node 子进程（`spawn EPERM`），仓库自带 `--import` / `check:ui` 未能整脚本起浏览器；规划方用 Playwright MCP 按同页面同夹具重放：原 6 + br 1 + 新 4 = 11/11、默认界面 18/18，页面无脚本错误；`node --test --test-isolation=none tests/parser.test.mjs tests/server.test.mjs`（TEMP 指到可写目录）19/19。`check:export` 无法复跑：导出到 #exportStart 后服务端返回 500「导出没有启动：服务端错误：spawn EPERM」，非断言失败；上一轮整跑基线 18 仍在。规划方真实样本复核：12 层、index 1..12、作者均王子2326、assets 17（无头像）、2298 字、17 个占位、区间首尾相接且与界面 sourceInput 一致；界面导入拆出 90 段内容/10 段对白/8 条骰点。
+
 ---
 
 ## 后续工单纲要（前置完成后由规划方展开，暂不派发）
 
 | 编号 | 目标 | 前置 | 关键取舍 |
 |---|---|---|---|
-| W5 | 待按真实样本重议：原设想的「默认只留作者楼层，可切回全量」在骨碌碌样本上无法从保存页区分（12 层显示作者全同）；去噪已由 W4R 的站点适配承担 | W4R | 不按失效前提开工；W4R 过审后与 M4 重定 |
+| W5 | 已取消（2026-12-17，M4 同意）：作者楼层过滤在骨碌碌样本上不成立；去噪已由 W4R 吸收 | — | 不再派发；未来「楼层范围选择」按真实需求另起工单 |
 | W6 | 格式区间 `source.marks[]`：加粗、斜体、颜色、居中；人工改过文案的节点标"格式已丢失" | W4 | 区间按字符偏移，落在 `source.text` 上 |
-| W7a | 图片文件夹绑定：`webkitdirectory` 选本地文件夹、绑定数据、内容哈希去重、缩略图、原文位置互跳；画面仍是 W3b 占位卡 | W3b、W4 | 只绑定用户本地文件夹，不下载 HTML 里的远程 `src`；按 `src` basename 匹配 + 内容哈希去重；用文件夹选择而不是 zip，避免引入解压依赖 |
+| W7a | 图片文件夹绑定：`webkitdirectory` 选本地文件夹、绑定数据、缩略图、原文位置互跳（+ 手动绑定兜底）；画面仍是 W3b 占位卡 | W3b、W4、W4R | 只绑定用户本地文件夹，不下载 HTML 里的远程 `src`；**原「src basename 匹配 + 内容哈希去重」被真实样本证伪，派发前必须重定匹配口径（见下）**；用文件夹选择而不是 zip，避免引入解压依赖 |
 | W7b | 真实图片预览与导出：绑定后画真图，处理导出前的图片解码时机 | W7a | 验收必须含一次真实短导出；与 W7a 拆开，避免一张工单同时大改数据、交互与渲染 |
 | W8 | 链接取页（参考）：本地服务用已有 `playwright-core` 取一次页面 | W4 | 只对已核对、无需登录的站点；失败要给出可读原因和回退指引 |
 | W9 | 书签脚本（参考）：在已登录页面里导出中间 JSON 再导入 | W4 | 复用 W4 的 `extractBlocks`/`linearize` |
 
-W8/W9 原为参考方案，2026-12-17 重审定为 **R2 之后按需**，不是永久砍掉。W5 必须先于 W7a；W6 派发前先用真实样本估格式占比，占比低就推后。
+W8/W9 原为参考方案，2026-12-17 重审定为 **R2 之后按需**，不是永久砍掉。W5 已取消；W6 派发前先用真实样本估格式占比，占比低就推后。
+
+**W7a 前置（2026-12-17 M4 真实样本核对后新增）**：骨碌碌正文图 `src` 是 CDN URL，例 `https://image.gululu.world/old/url-pic-931e1ce0ec0a49808001ab0790ee8cf3.jpg~tplv-4e5doqvu2n-compressed:900:900:q30.webp`。basename 含 `~` 与 `:`（Windows 非法文件名字符），浏览器另存会改名，**按 src 的 basename 匹配不可行**；CDN 返回的是按模板压缩的 webp，用户另存的原图字节不同，**内容哈希去重也对不上**。M4 建议：按 src 里的图片 ID 段（`pic-<hash>` / `<uuid>`）在本地文件名中做子串匹配，再加手动绑定兜底；17 张正文图 src 全唯一、全是独立图块（非 inline）。还需确认：用户能否拿到与 src 对应的本地图片（另存网页时 images/ 目录的文件名会被浏览器改写）；拿不到就先做「手动绑定」而不是「文件夹批量匹配」。**W7a 工单派发前先定这条，不沿用旧口径。**
 
 M1 解析器规则扩展（多骰并列、嵌套补骰链、批量好感骰、识别边界）暂缓：手头只有范本第 1 页的核对记录，没有可回归的样本，先不写工单。

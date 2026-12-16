@@ -147,6 +147,6 @@ M0 明确不做/不保证：
 ## 7. 导入扩展的当前实现（W1–W4，2026-12-17 复盘）
 
 - 已能读回 `dice-reel.project/0.1` 项目 JSON；`.txt/.md` 文本按 UTF-8（失败再 GBK/GB18030）导入，2 MB 上限，非文本拒绝且不改当前项目；`.html/.htm` 单文件网页上限 20 MB，经 `DOMParser` → `extractBlocks` → `linearize` 后把文本交给原来的拆解流程，不下载远程图片、不抓网页。
-- `src/core/html-blocks.js` 的 `extractBlocks(doc)` 返回 `{ blocks, floors }`，`linearize(blocks, floors)` 返回 `{ text, assets, floors }`；当前只对通用 `article` 夹具读过 `data-floor`/`data-author`（无 `article` 退回 `body`），跳过 nav/footer/script/style/signature 等，`<br>` 保留为换行。**2026-12-17 用骨碌碌书 88 前 12 楼真实保存页核对：没有 `article`，body 兜底会吞入导航/作者/评论数字/头像，不是正确结果；已开 W4R 返工（尚未完成）。**
-- **还没持久化**：当前 `handleFile` 只把 `linearize(...).text` 写入原文并拆解，floor/author 等元信息、assets 列表、楼层切换开关没有进入项目 JSON；`source.floors`、`source.assets`、`source.marks` 不是当前已用字段。W5（范围待重议）、W6 格式、W7 图片绑定时再按实际落地补契约；不要把这些字段当成现在可用的 schema。
+- `src/core/html-blocks.js` 的 `extractBlocks(doc)` 返回 `{ blocks, floors }`，`linearize(blocks, floors)` 返回 `{ text, assets, floors }`。W4R（2026-12-17，M4 通过）后：先认骨碌碌楼层卡 `[class*="ContentCard_card"][id="floorN"]`（index=楼层号，author=`[class*="AuthorDetails_infoWrapper"] strong`），只从 `[class*="FloorContent_richText"]` 正文根取块，并跳过 `RichTextParagraph_inlineCommentNumber` 与 `RichTextParagraph_menuBtn`；没有卡片时仍走 `article`（`data-floor`/`data-author`）→ `body` 兜底，跳过 nav/footer/script/style/signature 等，`<br>` 保留为换行。真实前 12 楼样本核对：12 层、作者均王子2326、17 张正文图（无头像）、2298 字、17 个占位。**注意：这里的 `author` 是页面上显示的书籍作者，不是楼层作者语义。**
+- **还没持久化**：当前 `handleFile` 只把 `linearize(...).text` 写入原文并拆解，floor/author 等元信息、assets 列表没有进入项目 JSON；`source.floors`、`source.assets`、`source.marks` 不是当前已用字段。W5 经 M4 同意取消；W6 格式、W7 图片绑定时再按实际落地补契约；不要把这些字段当成现在可用的 schema。W7a 的 src 匹配口径须按真实 CDN URL 重定（basename + 内容哈希不适用）。
 - 当前 HTML 导入后 `source.format` 仍是普通项目的 `plain-text`；这份契约的其余字段与不变量不变。
