@@ -1,0 +1,212 @@
+// 单文件网页线性化：只保留楼层、正文块与图片占位信息，不下载图片，也不识别图片格式。
+
+const SKIP_TAGS = new Set(["script", "style", "noscript", "iframe", "video", "audio", "svg", "nav", "footer"]);
+const BLOCK_TAGS = new Set(["p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "pre", "table"]);
+
+const fold = (text) => text.replace(/\s+/g, " ").trim();
+
+function tagName(node) {
+  return typeof node.tagName === "string" ? node.tagName.toLowerCase() : "";
+}
+
+function isSkipped(node) {
+  if (SKIP_TAGS.has(tagName(node))) return true;
+  const className = node.getAttribute("class") || "";
+  return className.includes("signature");
+}
+
+function toDimension(img, name) {
+  const raw = img.getAttribute(name);
+  if (raw === null) return null;
+  const value = Number(raw);
+  return Number.isNaN(value) ? null : value;
+}
+
+function imageInfo(img) {
+  return {
+    src: img.getAttribute("src") ?? "",
+    alt: img.getAttribute("alt") ?? "",
+    width: toDimension(img, "width"),
+    height: toDimension(img, "height")
+  };
+}
+
+// 收集块内文字和图片：遇到块级子元素也继续取内容，但不再让它单独成块。
+function collectParts(element, parts) {
+  for (const child of element.childNodes) {
+    if (child.nodeType === 3) {
+      parts.push({ text: child.nodeValue ?? "" });
+    } else if (child.nodeType === 1) {
+      if (isSkipped(child)) continue;
+      const tag = tagName(child);
+      if (tag === "img") parts.push({ img: child });
+      else if (tag === "br") parts.push({ br: true });
+      else collectParts(child, parts);
+    }
+  }
+}
+
+function emitBlock(element, floor, blocks, nextId) {
+  const parts = [];
+  collectParts(element, parts);
+  const rawText = parts.filter((part) => !part.img && !part.br).map((part) => part.text).join("");
+  const hasText = fold(rawText) !== "";
+  const images = parts.filter((part) => part.img);
+  if (!hasText && images.length === 0) return;
+
+  if (!hasText) {
+    // 块内只有图片：每张图都是独立图片块，编号同样按出现顺序占用。
+    for (const part of images) {
+      nextId();
+      blocks.push({ type: "image", floor, ...imageInfo(part.img), inline: false });
+    }
+    return;
+  }
+
+  // 块内既有文字又有图片：图片是行内图片，在文字原位置写入占位符；br 是显式换行。
+  const segments = [""];
+  const inlineBlocks = [];
+  for (const part of parts) {
+    if (part.img) {
+      const id = nextId();
+      segments[segments.length - 1] += `{{img:${id}}}`;
+      inlineBlocks.push({ type: "image", floor, ...imageInfo(part.img), inline: true });
+    } else if (part.br) {
+      segments.push("");
+    } else {
+      segments[segments.length - 1] += part.text;
+    }
+  }
+  // 每段各自折叠空白；去掉首尾空段，中间的 br 空段保留为空行。
+  const folded = segments.map((segment) => fold(segment));
+  while (folded.length > 0 && folded[0] === "") folded.shift();
+  while (folded.length > 0 && folded[folded.length - 1] === "") folded.pop();
+  blocks.push({ type: "text", floor, text: folded.join("\n") });
+  blocks.push(...inlineBlocks);
+}
+
+// 只走楼层容器的元素子节点：裸文字忽略；非块级元素透明地继续往下找。
+function walkFloor(parent, floor, blocks, nextId) {
+  for (const child of parent.childNodes) {
+    if (child.nodeType !== 1) continue;
+    if (isSkipped(child)) continue;
+    const tag = tagName(child);
+    if (tag === "img") {
+      nextId();
+      blocks.push({ type: "image", floor, ...imageInfo(child), inline: false });
+    } else if (BLOCK_TAGS.has(tag)) {
+      emitBlock(child, floor, blocks, nextId);
+    } else {
+      walkFloor(child, floor, blocks, nextId);
+    }
+  }
+}
+
+// 返回 { blocks, floors }：floors 只有元信息，偏移量由 linearize 生成。
+export function extractBlocks(doc) {
+  const blocks = [];
+  const floors = [];
+  if (!doc) return { blocks, floors };
+
+  let sequence = 0;
+  const nextId = () => {
+    sequence += 1;
+    return String(sequence).padStart(3, "0");
+  };
+
+  const articles = Array.from(doc.querySelectorAll("article"));
+  if (articles.length > 0) {
+    articles.forEach((article, order) => {
+      const raw = article.getAttribute("data-floor");
+      let index = order + 1;
+      if (raw !== null && raw.trim() !== "") {
+        const parsed = Number(raw);
+        if (!Number.isNaN(parsed)) index = parsed;
+      }
+      floors.push({ index, author: article.getAttribute("data-author") || null });
+      walkFloor(article, index, blocks, nextId);
+    });
+  } else if (doc.body) {
+    floors.push({ index: 1, author: null });
+    walkFloor(doc.body, 1, blocks, nextId);
+  }
+
+  return { blocks, floors };
+}
+
+// 返回 { text, assets, floors }：这里才生成楼层区间与素材偏移。
+// 传入的 floors 元信息按原顺序输出，其中没有块的楼层保留为零宽区间。
+export function linearize(blocks, floors) {
+  const sourceBlocks = Array.isArray(blocks) ? blocks : [];
+  const metas = Array.isArray(floors) ? floors : [];
+
+  // 图片编号按 blocks 中的出现顺序重新编号，与 extractBlocks 写入的占位符一致。
+  const imageIds = new Map();
+  let sequence = 0;
+  sourceBlocks.forEach((block, blockIndex) => {
+    if (block && block.type === "image") {
+      sequence += 1;
+      imageIds.set(blockIndex, String(sequence).padStart(3, "0"));
+    }
+  });
+
+  const slotByIndex = new Map();
+  metas.forEach((floor, slot) => {
+    if (!slotByIndex.has(floor.index)) slotByIndex.set(floor.index, slot);
+  });
+
+  const linesBySlot = metas.map(() => []);
+  sourceBlocks.forEach((block, blockIndex) => {
+    if (!block || !slotByIndex.has(block.floor)) return;
+    const slot = slotByIndex.get(block.floor);
+    if (block.type === "image") {
+      if (!block.inline) linesBySlot[slot].push(`{{img:${imageIds.get(blockIndex)}}}`);
+    } else if (block.type === "text") {
+      linesBySlot[slot].push(block.text ?? "");
+    }
+  });
+
+  let text = "";
+  const starts = metas.map(() => null);
+  metas.forEach((floor, slot) => {
+    const content = linesBySlot[slot].join("\n");
+    if (content.length === 0) return;
+    if (text.length > 0) text += "\n\n";
+    starts[slot] = text.length;
+    text += content;
+  });
+
+  // 没有块的楼层起点指向下一个楼层的起点（后面都没有内容时就是文末）。
+  let nextStart = text.length;
+  for (let slot = metas.length - 1; slot >= 0; slot -= 1) {
+    if (starts[slot] === null) starts[slot] = nextStart;
+    else nextStart = starts[slot];
+  }
+
+  const resultFloors = metas.map((floor, slot) => ({
+    index: floor.index,
+    author: floor.author ?? null,
+    start: starts[slot],
+    end: slot + 1 < metas.length ? starts[slot + 1] : text.length
+  }));
+
+  const assets = [];
+  sourceBlocks.forEach((block, blockIndex) => {
+    if (!block || block.type !== "image") return;
+    const id = imageIds.get(blockIndex);
+    assets.push({
+      id,
+      src: block.src ?? "",
+      alt: block.alt ?? "",
+      width: block.width ?? null,
+      height: block.height ?? null,
+      origin: {
+        floor: block.floor,
+        blockIndex,
+        offset: text.indexOf(`{{img:${id}}}`)
+      }
+    });
+  });
+
+  return { text, assets, floors: resultFloors };
+}

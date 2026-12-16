@@ -39,8 +39,8 @@
 | W3a | 图片占位节点（数据层） | 无 | 已完成（2026-12-17，M4 审阅通过） |
 | W3b | 图片占位画面与右栏 | W3a | 已完成（2026-12-17，M4 审阅通过） |
 | W3c | 图片占位小修与断言补强（新增） | W3a、W3b 已完成 | 已完成（2026-12-17，M4 审阅通过） |
-| W4 | 单文件 HTML 线性化 | 无（占位符约定见 W3a） | 待派发（下一张） |
-| W5 | 楼层过滤与去噪 | W4 | 纲要 |
+| W4 | 单文件 HTML 线性化 | 无（占位符约定见 W3a） | 已完成（2026-12-17，M4 复审通过） |
+| W5 | 楼层过滤与去噪 | W4 | 待细化（下一张） |
 | W6 | 格式区间 | W4 | 纲要 |
 | W7a | 图片文件夹绑定与位置互跳（仍显示占位卡） | W3b、W4 | 纲要 |
 | W7b | 真实图片预览与导出 | W7a | 纲要 |
@@ -48,7 +48,7 @@
 | W9 | 书签脚本（参考） | W4 | 纲要 |
 | M1 系列 | 解析器规则扩展 | 需要真实样本 | 暂缓 |
 
-2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线：W3c（新增，范围见 ROADMAP，派发前在此展开）→ W4 → W5 → W7a → W7b → W6；W8/W9 在 R2 之后按需，W6 视真实样本的格式占比可推后。同一时间只跑一张。
+2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4；下一步 W5（楼层过滤，待细化）→ W7a → W7b → W6；W8/W9 在 R2 之后按需，W6 视真实样本的格式占比可推后。同一时间只跑一张。
 
 验收里写的条数一律按“比派发前多 N 条”理解：派发前先跑一遍基线命令，记下条数；完成后条数 = 基线 + N，且全部通过。不要按绝对数字验收，因为别的工单会先加断言。
 
@@ -323,7 +323,7 @@ export function linearize(blocks, floors) { /* … */ }
    - 每个 `article` 是一个楼层。`index` 取 `Number(article.dataset.floor)`，没有这个属性或不是数字时按出现顺序从 1 起；`author` 取 `article.dataset.author || null`。退到 `body` 时整个 body 算一个楼层，`index` 为 1，`author` 为 `null`。block 的 `floor` 字段用楼层的 `index`。
    - 遍历时先判跳过：`script`、`style`、`noscript`、`iframe`、`video`、`audio`、`svg`、`nav`、`footer`，以及 `class` 含 `signature` 的元素，整棵子树都不进入。
    - 再判块级：`p`、`div`、`h1`–`h6`、`li`、`blockquote`、`pre`、`table` 各产出一个块。产出一个块后**不再下钻**它内部的块级子元素（只取其中的文字和图片），避免重复计数。
-   - 块内文字把连续空白折叠成一个空格并去掉首尾空白。块里既没有文字也没有图片时不产出块。
+   - 块内文字把连续空白折叠成一个空格并去掉首尾空白。块里既没有文字也没有图片时不产出块。**`<br>` 是显式换行**（2026-12-17 审阅退回补充）：它保留为 `text` 里的 `\n`；源码文本里的普通换行和缩进仍按空白折叠成空格。每段文字各自折叠，`<br>` 分段，去掉首尾空段后用 `\n` 连接，`<br><br>` 自然得到空行；带行内图片的文字也要保留换行，不能对拼好的整串再 `fold`（会把换行折叠成空格）。`collectParts` 对 `<br>` push `{ br: true }`，`emitBlock` 的文字分支按 br 分段；`hasText` 仍只看非 br 文字。
    - `img`：所在块里没有别的文字时，它是独立图片块；否则是行内图片，在该块文字的原位置插入 `{{img:NNN}}`。
    - 不在任何块级元素里的 `img`（例如直接挂在楼层容器下）算独立图片块。楼层容器下的裸文字节点（通常是换行和缩进）忽略，不产出块。
    - 字段类型：`src`、`alt` 取属性值，缺省 `""`；`width`、`height` 取 `Number(getAttribute(...))`，缺属性或不是数字时为 `null`；`inline` 是布尔值。
@@ -382,16 +382,19 @@ const result = await page.evaluate(async ({ origin, html }) => {
    - 文本里没有"签名档"、没有"上一页"、没有"页脚版权"、没有"不应被抓取"。
    - 楼层区间首尾相接：`floors[0].start === 0`，每个 `floors[i].end === floors[i + 1].start`，最后一个 `end === text.length`。
    - `assets[0].origin.floor === 1`，`assets[1].origin.floor === 1`，且 `assets[0].origin.offset === text.indexOf("{{img:001}}")`。
+   - **`<br>` 换行（审阅退回补充第 7 条）**：另起一小段独立夹具，不动 `FIXTURE_HTML` 与上面 6 条。夹具：`<!doctype html><html><body><article data-floor="1"><div>角色甲：台词<br>角色乙：台词</div><p>甲<br><br>乙</p></article></body></html>`。断言 `text` 含 `"角色甲：台词\n角色乙：台词"` 与 `"甲\n\n乙"`；源码里的换行缩进仍不应变出额外换行。
 
 **验收**
 - `node --check src/core/html-blocks.js && npm test` → 全部通过、条数不变。
-- `node scripts/check-ui.mjs --import` → 全部通过，比默认的 `npm run check:ui` 多 6 条。
+- `node scripts/check-ui.mjs --import` → 全部通过，比默认的 `npm run check:ui` 多 7 条（当前基线 18 → 25 条）。
 - `npm run check:ui` → 全部通过、条数不变。
 - `npm run check:export` → 全部通过、条数不变（本单改了共用脚本，必须连跑导出回归）。
 
 **真实样本复核（2026-12-17 重审要求）**：当前没有拿到真实单文件 HTML 样本，先用合成夹具开工。真实样本到位后必须复核 `extractBlocks` 的容器（`article` → `body` 兜底）与跳过标签规则，不符则返工；真实样本不入公开仓库，夹具只用自制合成内容。
 
 **完成定义**：四条验收命令都通过；没有新增依赖；没有改 `package.json`。
+
+**审阅记录（2026-12-17）**：M4 初审判“退回”1 条必须项——`<br>` 无换行会把多句对白/骰点静默粘成一行（原工单规则缺口，不是执行方擅自出错）。补“`<br>` 保留为换行、每段分别折叠、首尾空段去掉、行内图不受影响”和独立第 7 条夹具断言后，执行方返工，规划方复跑 `--import` 25 项；M4 复审通过，无新增必须项；其余非阻塞记 HANDOFF。
 
 ---
 

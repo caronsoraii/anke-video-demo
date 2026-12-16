@@ -2,6 +2,7 @@ import { BACKGROUNDS, DEMO_TEXT, EXPRESSIONS, KIND_LABELS, SPEAKERS } from "../c
 import { parseSource } from "../core/parser.mjs";
 import { autoDuration, deriveTimeline, formatTime, nodeDuration, shotAt } from "../core/timeline.mjs";
 import { drawFrame } from "./renderer.js";
+import { extractBlocks, linearize } from "../core/html-blocks.js";
 
 const STORAGE_KEY = "dice-reel-demo-project-v1";
 const $ = (selector) => document.querySelector(selector);
@@ -742,8 +743,12 @@ function splitSource(text, fallbackTitle = null, { skipConfirm = false } = {}) {
 
 async function handleFile(file) {
   if (!file) return;
-  if (file.size > 2 * 1024 * 1024) {
-    toast("这份原文超过 2 MB，演示版先支持较短的安科文本。", "warn");
+  const isHtml = /\.(html|htm)$/i.test(file.name);
+  const sizeLimit = isHtml ? 20 * 1024 * 1024 : 2 * 1024 * 1024;
+  if (file.size > sizeLimit) {
+    toast(isHtml
+      ? "这份网页超过 20 MB，演示版暂不支持这么大的单文件网页。"
+      : "这份原文超过 2 MB，演示版先支持较短的安科文本。", "warn");
     return;
   }
   try {
@@ -763,6 +768,15 @@ async function handleFile(file) {
         return;
       }
       toast("这份文本不是 UTF-8，已按 GBK 读取；若出现乱码请另存为 UTF-8", "warn");
+    }
+    if (isHtml) {
+      if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\uFFFD]/.test(text)) {
+        toast("这看起来不是文本文件；若是 UTF-16 文本请另存为 UTF-8", "warn");
+        return;
+      }
+      const doc = new DOMParser().parseFromString(text, "text/html");
+      const { blocks, floors } = extractBlocks(doc);
+      text = linearize(blocks, floors).text;
     }
     if (!askDiscardEdits("导入所选原文")) return;
     sourceInput.value = text;

@@ -1,4 +1,4 @@
-// 低成本回归：真实浏览器走关键交互；加 --export 再通过界面导出短片并清理自检产物。
+// 低成本回归：真实浏览器走关键交互；加 --export 再通过界面导出短片并清理自检产物，加 --import 再验证单文件网页线性化。
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -8,6 +8,7 @@ import { createDemoServer } from "../src/server.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const withExport = process.argv.includes("--export");
+const withImport = process.argv.includes("--import");
 const chrome = [process.env.CHROME_PATH, "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find((p) => p && fs.existsSync(p));
 if (!chrome) throw new Error("找不到用于界面回归的 Chrome 或 Edge");
 const exportsDir = path.join(root, "exports");
@@ -98,6 +99,72 @@ try {
     const response = await fetch(origin + href);
     await ok("界面真实导出1280×720短片并可回放下载", info.width === 1280 && info.height === 720 && info.ready >= 1 && Math.abs(info.duration - 11.6) < 0.4 && response.ok && response.headers.get("content-type").includes("video/mp4"));
     await page.click("#exportAgain");
+  }
+  if (withImport) {
+    const FIXTURE_HTML = `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>测试帖 · 第 1 页</title></head>
+<body>
+<nav class="pager">上一页 下一页</nav>
+<article class="post" data-floor="1" data-author="楼主甲">
+  <h2>第一章 雨夜</h2>
+  <p>雨下了整晚。<img src="images/01.png" alt="雨夜街口" width="640" height="360"></p>
+  <p>年糕的夜视【1d100：57+15=72】（高于60就能看清）</p>
+  <img src="images/02.png" alt="独立插图" width="800" height="450">
+  <div class="signature">签名档：我的论坛签名</div>
+</article>
+<article class="post" data-floor="2" data-author="路人乙">
+  <p>路人回复：催更！</p>
+</article>
+<article class="post" data-floor="3" data-author="楼主甲">
+  <blockquote>引用 2 楼：催更！</blockquote>
+  <p>【场景：旧邮局 · 柜台】</p>
+  <p>年糕：今日收信一封……</p>
+</article>
+<footer>页脚版权</footer>
+<script>console.log("不应被抓取")</script>
+</body>
+</html>`;
+    const result = await page.evaluate(async ({ origin, html }) => {
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const mod = await import(origin + "/src/core/html-blocks.js");
+      const { blocks, floors } = mod.extractBlocks(doc);
+      return mod.linearize(blocks, floors);
+    }, { origin, html: FIXTURE_HTML });
+    await ok("单文件网页楼层顺序与作者保留",
+      result.floors.length === 3 &&
+      result.floors.map((floor) => floor.author).join("|") === "楼主甲|路人乙|楼主甲");
+    await ok("单文件网页图片按出现顺序保留元数据",
+      result.assets.length === 2 &&
+      result.assets[0].src === "images/01.png" &&
+      result.assets[0].alt === "雨夜街口" &&
+      result.assets[0].width === 640 &&
+      result.assets[1].src === "images/02.png");
+    await ok("单文件网页行内图与独立图占位位置正确",
+      result.text.includes("雨下了整晚。{{img:001}}") &&
+      result.text.split("\n").includes("{{img:002}}"));
+    await ok("单文件网页不抓取跳过标签和签名档",
+      !result.text.includes("签名档") &&
+      !result.text.includes("上一页") &&
+      !result.text.includes("页脚版权") &&
+      !result.text.includes("不应被抓取"));
+    await ok("单文件网页楼层区间首尾相接",
+      result.floors[0].start === 0 &&
+      result.floors.every((floor, index) => floor.end === (index + 1 < result.floors.length ? result.floors[index + 1].start : result.text.length)));
+    await ok("单文件网页图片素材来源与占位偏移对应",
+      result.assets[0].origin.floor === 1 &&
+      result.assets[1].origin.floor === 1 &&
+      result.assets[0].origin.offset === result.text.indexOf("{{img:001}}"));
+    const brHtml = `<!doctype html><html><body><article data-floor="1"><div>角色甲：台词<br>角色乙：台词</div><p>甲<br><br>乙</p></article></body></html>`;
+    const brResult = await page.evaluate(async ({ origin, html }) => {
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const mod = await import(origin + "/src/core/html-blocks.js");
+      const { blocks, floors } = mod.extractBlocks(doc);
+      return mod.linearize(blocks, floors);
+    }, { origin, html: brHtml });
+    await ok("单文件网页的 br 保留为换行",
+      brResult.text.includes("角色甲：台词\n角色乙：台词") &&
+      brResult.text.includes("甲\n\n乙"));
   }
   if (!withExport) {
     const [download] = await Promise.all([page.waitForEvent("download"), page.click("#saveButton")]);
