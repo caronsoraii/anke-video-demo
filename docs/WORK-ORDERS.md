@@ -43,7 +43,7 @@
 | W4R | W4 返工：骨碌碌读者页楼层与去噪 | W4、真实样本核对 | 已完成（2026-12-17，M4 审阅通过） |
 | W5 | 楼层过滤与去噪 | — | 已取消（2026-12-17，M4 同意：前提失效，去噪已由 W4R 吸收） |
 | W6 | 格式区间 | W4 | 纲要 |
-| W7a | 图片文件夹绑定与位置互跳（仍显示占位卡） | W3b、W4、W4R | 下一张；派发前须按真实样本重定匹配口径 |
+| W7a | 图片文件夹绑定与位置互跳（仍显示占位卡） | W3b、W4、W4R | 待派发（下一张；匹配口径已按真实样本重定） |
 | W7b | 真实图片预览与导出 | W7a | 纲要 |
 | W8 | 链接取页（参考） | W4 | 纲要 |
 | W9 | 书签脚本（参考） | W4 | 纲要 |
@@ -481,6 +481,58 @@ const result = await page.evaluate(async ({ origin, html }) => {
 **审阅记录（2026-12-17）**：M4 结论**通过，无必须项**。它用自建 DOM 桩独立复算新 4 条 + 原 6 条 + br 1 条，并用 Python 独立解析本机真实样本交叉核对（12 个卡片、12 个 richText、作者唯一「王子2326」、正文图 17 张 src 全唯一、段落容器 101 个、段落容器内 img=0、卡片内非正文 img 12 张只有 1 个头像 src）。M4 非阻塞：站点规则硬编码进 `html-blocks.js`（以后站点多了再集中，现在不重构）；`id` 不匹配 `floorN` 的卡片会被过滤后静默走 body 兜底吞噪声（以后考虑可感知提示，至少记行为）；`author` 在骨碌碌实际是「书籍作者」不是楼层作者，下游别误用；本会话整脚本未跑，建议有权限环境补跑一次，尤其 `check:export`。
 
 **验证环境记录**：本会话沙箱拦截 Node 子进程（`spawn EPERM`），仓库自带 `--import` / `check:ui` 未能整脚本起浏览器；规划方用 Playwright MCP 按同页面同夹具重放：原 6 + br 1 + 新 4 = 11/11、默认界面 18/18，页面无脚本错误；`node --test --test-isolation=none tests/parser.test.mjs tests/server.test.mjs`（TEMP 指到可写目录）19/19。`check:export` 无法复跑：导出到 #exportStart 后服务端返回 500「导出没有启动：服务端错误：spawn EPERM」，非断言失败；上一轮整跑基线 18 仍在。规划方真实样本复核：12 层、index 1..12、作者均王子2326、assets 17（无头像）、2298 字、17 个占位、区间首尾相接且与界面 sourceInput 一致；界面导入拆出 90 段内容/10 段对白/8 条骰点。
+
+---
+
+## W7a 图片绑定：本地文件夹匹配、手动兜底与位置互跳（画面仍占位）
+
+**目标**：导入后的 image 占位镜头可以绑定用户本地图片——左栏图片面板显示缩略图/绑定状态，点条目跳到对应分镜，右栏「在原文中定位」选中原文占位符；选本地文件夹按真实 CDN `src` 的图片 ID 段自动匹配，匹配不到或歧义时手动选图兜底。**画面仍是 W3b 的占位卡**（W7b 才画真图），不下载任何远程图片。
+
+**背景（2026-12-17 真实样本后 M4 重定）**：骨碌碌正文图 `src` 是 CDN URL，如 `https://image.gululu.world/old/url-pic-931e1ce0ec0a49808001ab0790ee8cf3.jpg~tplv-4e5doqvu2n-compressed:900:900:q30.webp` 或 `https://image.gululu.world/gululu-default/2022-12-09/d38d0f47-2aab-4a4a-9978-ada3b9d61f52.jpg~tplv-...webp`。basename 含 `~`/`:` 且另存会改名，压缩 webp 与另存原图字节不同 → 旧「src basename 匹配 + 内容哈希去重」作废。本单按 M4 建议：从 src 取 **图片 ID 段**（pathname basename 截掉 `~` 及之后、去掉扩展名、小写）在本地文件名里做**子串匹配**；恰好 1 个文件才自动绑定，多个=歧义不猜，0 个=未匹配；手动绑定兜底。**不做内容哈希；不发任何网络请求。**
+
+**必读**
+- `src/web/app.js`：`state`（约 23–43）、`normalizeProject`（61–71）、`loadProject`（140–158）、`renderAll`（634–645）、`imageInspector`（566–575）、`renderInspector`（609–622）、`splitSource`（714–742）、`handleFile`（744–790）、`bindEvents` 的 inspector 事件委托（约 1015/1059 起）。
+- `src/web/index.html`：左栏 `source-actions`/`source-stats`（约 83–95）、右栏 `#inspectorBody`（约 167）。
+- `scripts/check-ui.mjs`：W3b 的「图片节点右栏只读…」断言（搜索 `素材绑定将在后续工单提供`）、`if (!withExport)` 块（搜索 `打开项目 JSON 能还原节点与字幕`，其末尾在 `打开后的项目与上传的 JSON 逐字段相同` 两条断言之后）、最终「整个回归期间页面无脚本错误」。
+
+**允许改动**：新建 `src/core/image-bindings.js`、新建 `tests/image-bindings.test.mjs`、改 `src/web/app.js`、`src/web/index.html`、`src/web/styles.css`、`scripts/check-ui.mjs`。**不要改 `renderer.js`**、不改 parser/timeline 或其它文件。
+
+**实施步骤**
+1. 新建纯函数模块 `src/core/image-bindings.js`（无依赖、无 DOM）：
+   - `export function imageMatchKey(src)` → `string | null`。用 `new URL(src, "https://example.invalid/")` 取 pathname 最后一段并安全 decode；截掉第一个 `~` 及其后全部；去掉最后一个 `.扩展名`；`trim().toLowerCase()`。空、少于 6 个字符、`data:`/`blob:`、无法解析 → `null`。例：`.../url-pic-931e1ce0ec0a49808001ab0790ee8cf3.jpg~tplv...webp` → `url-pic-931e1ce0ec0a49808001ab0790ee8cf3`；`.../d38d0f47-2aab-4a4a-9978-ada3b9d61f52.jpg~tplv...webp` → `d38d0f47-2aab-4a4a-9978-ada3b9d61f52`。
+   - `export function matchImageNames(assets, fileNames)`：`assets` 为 `[{ id, src }]`，`fileNames` 为字符串数组；返回 `{ matched: [{ id, name }], ambiguous: [{ id, key, names }], unmatched: [{ id, key }] }`。每个 asset 取 key；key 为 null → unmatched（key 为 null）。候选 = `fileNames.filter(name => name.toLowerCase().includes(key))`；恰 1 → matched，多个 → ambiguous（**不绑定**），0 → unmatched。不读文件内容、不哈希。
+2. 新建 `tests/image-bindings.test.mjs`（node:test + assert，可参考 `tests/parser.test.mjs` 风格），至少 5 条：两种真实 ID 段的 key 抽取（`url-pic-…` 与 UUID 形；去 `~tplv…`、扩展名、小写）；data:/blob:/空/短 key → null；唯一子串命中；多候选 → ambiguous 且不进 matched；0 候选或无 src → unmatched。
+3. `app.js` 数据接线：
+   - `normalizeProject` 保证 `project.assets` 是数组（缺则 `[]`）。
+   - `state` 加内存态 `imageBindings: new Map()`（`assetId → { name, size, type, url }`）和 `bindingTargetId: null`。**绑定只存在本次页面会话，不写进 project JSON / localStorage**；刷新后需重选（UI 提示要讲清）。
+   - `splitSource(text, fallbackTitle = null, { skipConfirm = false, imageAssets = [] } = {})`：拆解成功后为 `project.assets` 按图片节点建立 `[{ id, src, alt, width, height }]`（按 `assetId` 从 `imageAssets` 取，取不到用 `src:""`、`alt:""`、`width/height:null`）。`handleFile` 的 HTML 分支把 `linearize(blocks, floors)` 的 `assets` 留给 `splitSource(... { skipConfirm:true, imageAssets })`。普通 TXT/MD 与手动「拆解为分镜」不传 → assets 为空。
+   - `loadProject` 中清空旧绑定（对每个 url `URL.revokeObjectURL` 后 `state.imageBindings.clear()`），避免换项目后编号撞旧图。
+4. 左栏图片绑定面板（新 DOM + CSS，`renderAll()` 里刷新）：
+   - `index.html` 在 `#sourceStats` 后加 `#imageBindPanel`（有 image 节点才显示，无则 `hidden`）：`#imageBindCount`、`#imageFolderButton`（文字「选择图片文件夹」）、隐藏的 `#imageFolderInput`（`type="file" webkitdirectory multiple accept="image/*" hidden`）、隐藏的 `#imageManualInput`（`type="file" accept="image/*" hidden`）、列表 `#imageBindList`。
+   - `renderImageBindings()`：按 `state.project.nodes` 里 image 节点出现顺序生成行；`#imageBindCount` 文本含「已绑定 X / Y」。每行含：已绑定的 `<img src="blob:…">` 缩略图（未绑定给编号占位）、`图片 {{001}}`、状态「未绑定」或「已绑定 · 文件名」；可点的选行按钮（`data-action="select-image" data-asset-id="001"`）→ `selectNodeById(节点 id, { jump:true })` 跳到该分镜（时间线 `.shot-card.is-active` 变该图片卡）；当前选中图片对应行加 `is-active`。每行有手动按钮（`data-action="bind-image" data-asset-id="001"`，文字「选择这张图」/「换一张」）和已绑定时「清除」（`data-action="unbind-image"`）。`renderAll` 调它；`#imageBindList` 用事件委托处理 click。
+   - `#imageFolderButton` → `#imageFolderInput.click()`；change 先把 `Array.from(event.target.files)` 取出来再清空 value；过滤图片（`file.type.startsWith("image/")` 或常见图片扩展名）；调用 `matchImageNames(state.project.assets, files.map(f => f.name))`：matched 的 id 取对应 File 绑定；ambiguous/unmatched 不绑定；toast 报已绑定数及可手动选择的数目。绑定：`state.imageBindings.set(id, { name:file.name, size:file.size, type:file.type, url:URL.createObjectURL(file) })`。没有任何 matched 时给可读提示。
+   - `#imageManualInput`：`bind-image` 点击时记 `state.bindingTargetId = id` 再 `.click()`；change 取首个文件绑定到该 id 后清空 value。`unbind-image`：revoke url 并 delete。绑/解绑后 `renderImageBindings()` + `renderInspector()`；不要改 `state.project`、不进 undo、不写 localStorage。非 image 文件给提示不绑定。
+   - `imageInspector(node)`：保留只读编号/行号；删掉过时的「素材绑定将在后续工单提供」「这里只显示只读说明…不提供任何可编辑字段」句子；改为显示绑定状态（未绑定 / 已绑定 + 文件名、大小）与已绑定的缩略图 `<img ...>`；**仍然不出现 `#fieldKind`/`#fieldText`**。加「在原文中定位」按钮（`data-action="reveal-source" data-node-id=…`）→ `sourceInput.focus()`、`sourceInput.setSelectionRange(node.sourceStart, node.sourceEnd)`、滚到那一行附近。`inspectorBody` 的 click 委托处理 `reveal-source`。
+5. `scripts/check-ui.mjs`：
+   - **仅允许改一条旧断言的文案期望**：在「图片节点右栏只读，不出现可编辑的类型 / 字幕字段」那一条里，把 `#inspectorBody` 包含「素材绑定将在后续工单提供」改为包含新状态的稳定可见字串（如「图片绑定」或「未绑定」）；该条 `#fieldKind`/`#fieldText` 数量为 0 的条件必须保留。其它旧断言一律不动。
+   - 在 `if (!withExport)` 块内、两条「打开项目 JSON…」断言之后、该块结束 `}` 之前，追加独立 W7a 界面块，用**自制骨碌碌式 HTML** 经 `#fileInput` 上传（不读真实样本）：1 个 `ContentCard_card__fixture`（`id="floor1"`），`FloorContent_richText__fixture` 里两个 img，src 分别为 `https://image.example/old/url-pic-abc123def456.jpg~tplv-4e5doqvu2n-compressed:900:900:q30.webp` 与 `https://image.example/gululu-default/2022-12-09/55aa66bb-cc77-48dd-99ee-0011223344ff.jpg~tplv-...webp`，等 500ms。断言至少覆盖（名字自拟，条件不可放宽）：
+     - HTML 导入保留 src：localStorage 里项目的 `assets.length === 2`，`assets[0].src` 含 `url-pic-abc123def456`，`assets[1].src` 含 `55aa66bb-cc77-48dd-99ee-0011223344ff`。
+     - 准备一张合法的小 PNG（1×1 的 base64 常量）。用 `#imageFolderInput.setInputFiles([{ name: "另存-url-pic-abc123def456.png", mimeType: "image/png", buffer: … }])`，等 300ms：`#imageBindCount` 含 `1 / 2`，列表里有 `img[src^="blob:"]` 缩略图，第一行显示已绑定与该文件名，第二行仍未绑定。
+     - 绑定前后 `hashCanvas()` 相等（仍是 W3b 占位卡，绑定不改画布）。
+     - 点第一条的 select-image，等 200ms：`.shot-card.is-active` 的 class 含 `kind-image`，`#inspectorBody` 含「已绑定」与文件名。
+     - 点 `#inspectorBody [data-action="reveal-source"]`：`#sourceInput` 的选区文本 === `{{img:001}}`（读取 selectionStart/End 与 input value 比对）。
+     - 点第二条的 bind-image 并用 `Promise.all([page.waitForEvent("filechooser"), page.click(...)])` 取 `chooser.setFiles({ name:"手动选图.png", mimeType:"image/png", buffer: png })`，等 300ms：`#imageBindCount` 含 `2 / 2`、列表含「手动选图.png」。
+   - `--import` 原有 11 条夹具断言（总数 29）与 `withExport` 分支不得改；新 W7a 断言用 `if (!withExport)` 包住，**check:export 的条数仍应是 18**，`check:ui` 与 `--import` 各变 18+N / 29+N（N 按实际新增写清）。
+
+**验收**
+- `node --check src/core/image-bindings.js && node --check src/web/app.js` → 0。
+- `npm test` → 全部通过，条数 = 19 + 新纯函数测试数（写明实际）。
+- `npm run check:ui` → 全部通过，比基线 18 多 N_ui 条。
+- `node scripts/check-ui.mjs --import` → 全部通过，总条数 29 + N_ui（原 11 条 HTML 夹具仍通过）。
+- `npm run check:export` → 全部通过、条数仍为 18（新断言在 `if (!withExport)` 内）。
+- 本单不改 `renderer.js`；不网络下载；真实样本不入库、不进夹具。
+
+**完成定义**：以上全过；只改允许的文件；原有断言除那一条文案期望外一条没删没改；image 节点在绑定后画布仍是占位卡。
 
 ---
 
