@@ -1,6 +1,6 @@
 # 交接与精简工作流（新对话先读这页）
 
-> 更新：2026-12-17。现状是 M0 可运行基线；导入工单 W1、W2、W3a、W3b、W3c、W4 已通过自动验收与 M4 审阅。仓库已公开：<https://github.com/caronsoraii/anke-video-demo>。制作计划已重审（见 `docs/ROADMAP.md`）：近期只走 R1「真帖导入」线——下一张 W5 → W7a → W7b → W6；真实单文件 HTML 样本仍未到位（W4 为合成夹具验收）；一次派一张，不铺开 M1–M5。  
+> 更新：2026-12-17。现状是 M0 可运行基线；导入工单 W1、W2、W3a、W3b、W3c、W4 已通过自动验收与 M4 审阅。仓库已公开：<https://github.com/caronsoraii/anke-video-demo>。制作计划已重审（见 `docs/ROADMAP.md`）：近期只走 R1「真帖导入」线——下一张 W5 未开工（等真实单文件 HTML 样本；用户表示将提供，截至 03:15 未收到路径）→ W7a → W7b → W6；W4 为合成夹具验收；一次派一张，不铺开 M1–M5。  
 > 给接手的助手：**默认只先读本页 + 用户这一轮的新要求**。不用通读 README、数据契约、进程长文、旧对话或全部截图；需要哪一项再用 `rg`/`read` 取那几行。本页是唯一最小上下文入口。
 
 ## 现在到哪、什么是基线
@@ -9,6 +9,14 @@
 - 已交付且用户夸“可以啊”：三栏编辑台、原创样例、两套皮肤、骰点只读重演、真实短导出/成片。**保住现在能体验的闭环**。
 - 交付成片：`exports/雾港夜班邮局-M0试映.mp4`，1920×1080/30fps/62.1s/1863帧/13.31MiB/H.264静音。SHA-256 `536fe8ae778ef735cf2350ef9a4dd5359aa809a38277ae001c1a8f8319a36257`。未被要求不要重渲染或改它。
 - 不夸大：这是 M0 味觉样片；未做音频、用户素材、复杂战斗/对抗/多骰、模型标注。M1–M5 的研究仍在本机 `D:\DSworkspace\项目进程文件\进程中-视频安科制作器.md` 的账本里，不用重读来开工。
+
+## 2026-12-17 复盘（03:15）
+
+- 截至核对：W1、W2、W3a、W3b、W3c、W4 均通过 M4；`main` = `origin/main` = `f21488f`，工作树干净；`npm test` 19/19、`check:ui` 18、`--import` 25、`check:export` 18。
+- **R1 还没闭环**：剩余 W5 → W7a → W7b → W6 未做（W6 视真实样本格式占比可推后）；W4 的 HTML 断言全是合成夹具，真样本到位后必须复核容器（article→body）与跳过规则，不符返工。R1 只承诺 1–3 分钟片段导出。
+- **W5 未开工**：已向用户索取真实单文件 HTML，用户选“现在提供样本”，截至复盘尚未收到路径。真实站点结构核对后再展开 W5。W4 的 `linearize` 返回 floors/assets，但当前 `handleFile` 只把 `text` 放入 `sourceInput`，**楼层元信息没有持久化进项目，也没有“作者楼层/全量”开关**；W5 要一并设计。
+- M4 首审退回 W1/W2/W4 均已修并复审通过；无未关闭必须项。非阻塞清单见本页下方；W7 前优先修 `origin.offset` 的 `indexOf`、data URI→basename 口径和 image 断言欠账。
+- **下一步建议**：先拿真样本做结构核对 → 细化并验收 W5 → W7a → W7b（含真实短导出）→ W6（视格式占比）。R1 完成前不扩 M1–M5；R2 先做坏节点校验回滚与 localStorage 配额等数据安全。本轮只复盘文档，未开新工单。
 
 ## 最小验收阶梯（由便宜到贵，跑够用就停）
 
@@ -82,7 +90,7 @@ W1–W4 已用两轮只读探测（子代理 `deepseek-official/deepseek-flash`�
 - [ ] W1 审阅非阻塞建议（未做，待点名）：成功提示标题兜底、读文件错误文案区分、坏节点校验与回滚、12 MB 配额说明、跨项目 `selectedId` 回落断言、自动保存改轮询。
 - [ ] W2 审阅非阻塞建议（未做）：UTF-16 BOM 友好解码；UTF-8 分支也检查纯 ASCII 二进制。不要删 `\uFFFD` 内容检查（能抓纯中文 UTF-16LE）；「无法识别这份文件的编码」分支保留用于运行环境不支持 gb18030 的情形。
 - [x] W3c 已收口 W3a/W3b 三条非阻塞欠账：`{{img:000}}` 口径（001–999 才算 image）、时间线 image 卡标题/footer、用 `ctx.fillText` 捕获断言占位卡文案。仍未纳入：image 的 3.2 秒 / onScreen / `KIND_LABELS.image` 断言、占位卡 `drawSceneTag`。右栏只读断言已通过。
-- [ ] W3c 审阅非阻塞建议（未做）：在 W4/W5 的 UI 文案或帮助里注明「图片编号从 001 起」；W4 前补 1 条 image 的 3.2 秒 / onScreen / 无 warning / `KIND_LABELS.image` 断言；`fillText` 包装不还原、记录会增长（测试量小，后续可限制或清零）；`imageCardText` 断言与卡片结构耦合，改结构要同步。
+- [ ] W3c 审阅非阻塞建议（未做）：在 W4/W5 的 UI 文案或帮助里注明「图片编号从 001 起」；补 1 条 image 的 3.2 秒 / onScreen / 无 warning / `KIND_LABELS.image` 断言（W4 已过、仍未做，建议 W7 前）；`fillText` 包装不还原、记录会增长（测试量小，后续可限制或清零）；`imageCardText` 断言与卡片结构耦合，改结构要同步。
 - [ ] W4 审阅非阻塞（未做）：`toDimension` 的空串/空白口径改 `null`；跳过的 `article` 自身/在 nav、footer 内及是否保留楼层元信息；`origin.offset` 用 `indexOf`（W7 前修）；孤儿 floor 不发 assets；嵌套 article 去重；重复 `data-floor` 的区间；data URI 图片与 W7 basename 匹配须真样本确认；HTML `handleFile` 分支缺持久断言；20 MB 解析耗时与 localStorage 配额提示。
 - [ ] R1 风险：W4 的 HTML 分支上限 20 MB，`source.text` 全文进项目 JSON；自动保存可能触 localStorage 配额（界面有提示但用户未必注意），R2 与坏节点校验一并处理。
 

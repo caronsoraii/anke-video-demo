@@ -4,7 +4,7 @@
 > 2026-12-17 拉通审查后修订：补齐了技术选型、图片节点的影响面和拆分方式。可执行的工单在 [WORK-ORDERS](WORK-ORDERS.md)；本页只讲为什么和是什么。
 > 只在要动导入时读本页；字段细节看 [DATA-CONTRACT](DATA-CONTRACT.md)，接手流程看 [HANDOFF](HANDOFF.md)。
 
-## 1. 现状（2026-12-16 核对源码）
+## 1. 起点现状（2026-12-16 核对源码；历史快照，最新见 §9）
 
 | 能力 | 现状 |
 |---|---|
@@ -131,4 +131,6 @@
 
 ## 9. 当前状态
 
-方案已细化，工单已写好，尚未派发。数据契约字段（`source.assets`、`source.marks`、`source.floors`、`image` 节点）等对应工单开工时再写进 DATA-CONTRACT，不提前改。
+2026-12-17 03:15 复盘：方案已细化并已按工单走过 W1、W2、W3a、W3b、W3c、W4，均通过 M4 审阅；W5 尚未开工，等用户提供真实单文件 HTML 样本（用户已选择提供，但尚未收到路径）。W7a、W7b、W6 未做，W8/W9 在 R2 后按需。
+
+W4 的 `extractBlocks`/`linearize` 目前只用合成夹具和人工抽查验证，未用真实论坛保存页复核；`handleFile` 只把 `linearize(...).text` 写进原文，floors/assets 还没有持久化，W5/W7 开工时要补设计。数据契约字段（`source.assets`、`source.marks`、`source.floors` 等）也还没有随实现全部写入 DATA-CONTRACT；已在其中的是当前实现现状说明与 `image` 节点补充，后续随 W5–W7 落地再更新，不预写未来 schema。

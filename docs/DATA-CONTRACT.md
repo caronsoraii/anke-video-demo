@@ -47,6 +47,7 @@
 | `checkRoll` | 数值骰带阈值说明，例：`1d100：57+15=72（高于60…）` | 背景、表情、时长；骰值、加值、总值、阈值关系只读且固定保留 |
 | `valueRoll` | 数值骰，没有阈值说明 | 同上，仅展示记录值 |
 | `aside` | 作者手记、场外碎碎念；默认不参与骰点识别 | 文案、时长、是否上屏；默认 `onScreen: false` |
+| `image` | 图片占位符；独占一行的 `{{img:NNN}}`（仅 001–999）解析而来，`assetId` 对应编号 | 只读：右栏不可改类型 / 字幕；素材尚未绑定，画面为占位卡 |
 
 常用字段：
 
@@ -77,6 +78,7 @@
 - `sceneName` 是可读场景签。切换“画面场景”时，会把签改成所选内置背景的名称，原文 `raw` 不变。
 - `speakerId` 为 `niangao` 或 `xiaodeng` 时才绑定演示立绘；其它说话人保留名牌，不伪造立绘素材。M0 的默认角色是原创橘猫邮差年糕和纸灯小灯。
 - 骰点镜头不提供 `onScreen` 开关；界面把其进入成片视为固定。手记、普通叙事、对白可以通过开关从时间线暂时略过，仍保留在项目里。
+- `image` 节点保留 `raw/sourceStart/sourceEnd`，`text` 为 `""`，`assetId` 是 `001`–`999` 的字符串；自动时长 3.2 秒。`{{img:000}}` 与行内占位不生成节点、按普通文本保留；当前真实素材未绑定。
 
 ## 4. `roll`：只读证据的结构
 
@@ -141,3 +143,10 @@ M0 明确不做/不保证：
 - 多骰合计只按原记录展示并标待核对；不拆每一颗骰。多骰同列、批量好感骰、嵌套补骰链、点数对抗、真正战斗回合、人物卡/规则卡版式都不在 M0。
 - 不做语义模型分类、不调用图像/语音模型、不抓取论坛。未提供图片/音乐：四幅场景和两位角色是本项目用 Canvas 路径画的原创演示资产；默认成片是静音画面。
 - 这不是完整制作器的验收；它是按批准范围先做出的一条可实际运行、可修改、可回放的 M0 味觉样片。
+
+## 7. 导入扩展的当前实现（W1–W4，2026-12-17 复盘）
+
+- 已能读回 `dice-reel.project/0.1` 项目 JSON；`.txt/.md` 文本按 UTF-8（失败再 GBK/GB18030）导入，2 MB 上限，非文本拒绝且不改当前项目；`.html/.htm` 单文件网页上限 20 MB，经 `DOMParser` → `extractBlocks` → `linearize` 后把文本交给原来的拆解流程，不下载远程图片、不抓网页。
+- `src/core/html-blocks.js` 的 `extractBlocks(doc)` 返回 `{ blocks, floors }`，`linearize(blocks, floors)` 返回 `{ text, assets, floors }`；`article` 按楼层读 `data-floor`/`data-author`（无 `article` 退回 `body`），跳过 nav/footer/script/style/signature 等，`<br>` 保留为换行。它目前只用合成夹具验证，**尚未用真实论坛保存页验证**。
+- **还没持久化**：当前 `handleFile` 只把 `linearize(...).text` 写入原文并拆解，floor/author 等元信息、assets 列表、楼层切换开关没有进入项目 JSON；`source.floors`、`source.assets`、`source.marks` 不是当前已用字段。W5 楼层过滤（待真实样本）、W6 格式、W7 图片绑定时再按实际落地补契约；不要把这些字段当成现在可用的 schema。
+- 当前 HTML 导入后 `source.format` 仍是普通项目的 `plain-text`；这份契约的其余字段与不变量不变。
