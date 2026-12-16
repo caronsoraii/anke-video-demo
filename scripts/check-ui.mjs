@@ -320,6 +320,14 @@ try {
       importedBinding.assets?.length === 2 &&
       importedBinding.assets[0].src.includes("url-pic-abc123def456") &&
       importedBinding.assets[1].src.includes("55aa66bb-cc77-48dd-99ee-0011223344ff"));
+    await page.click("#parseButton");
+    await page.waitForTimeout(500);
+    const reparsedBinding = JSON.parse(await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1")));
+    await ok("W7c 手动重新拆解后仍保留图片 src 元信息",
+      reparsedBinding.assets?.length === 2 &&
+      reparsedBinding.assets[0].src.includes("url-pic-abc123def456") &&
+      reparsedBinding.assets[1].src.includes("55aa66bb-cc77-48dd-99ee-0011223344ff") &&
+      (await page.locator("#imageBindCount").innerText()).includes("0 / 2"));
     const beforeBindingCanvas = await hashCanvas();
     await page.evaluate(() => {
       window.__imageDraws = [];

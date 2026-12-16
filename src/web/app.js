@@ -876,12 +876,16 @@ function askDiscardEdits(actionLabel) {
   return window.confirm(`当前项目的展示修改会被替换，然后${actionLabel}。原文本身不会被改写，导出的文件也不会被删除。\n\n继续吗？`);
 }
 
-function splitSource(text, fallbackTitle = null, { skipConfirm = false, imageAssets = [] } = {}) {
+function splitSource(text, fallbackTitle = null, { skipConfirm = false, imageAssets = null } = {}) {
   if (!String(text).trim()) {
     toast("原文是空的。先放入一段已有安科原文，再拆解为分镜。", "warn");
     return;
   }
   if (!skipConfirm && !askDiscardEdits("重新拆解原文")) return;
+  // imageAssets 为 null 表示继承当前项目素材；显式传入数组（含 []）时只用该数组。
+  const sourceAssetsArg = imageAssets === null
+    ? (Array.isArray(state.project.assets) ? state.project.assets : [])
+    : imageAssets;
   const style = state.project.theme?.style || "novel";
   let project;
   try {
@@ -894,7 +898,7 @@ function splitSource(text, fallbackTitle = null, { skipConfirm = false, imageAss
     toast("没有拆出可上屏的段落。检查原文是否为空，或至少写一行普通文字。", "warn");
     return;
   }
-  const sourceAssets = new Map((Array.isArray(imageAssets) ? imageAssets : []).map((asset) => [asset.id, asset]));
+  const sourceAssets = new Map((Array.isArray(sourceAssetsArg) ? sourceAssetsArg : []).map((asset) => [asset.id, asset]));
   project.assets = project.nodes.filter((node) => node.kind === "image").map((node) => {
     const asset = sourceAssets.get(node.assetId);
     return {

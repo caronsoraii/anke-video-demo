@@ -1,6 +1,6 @@
 # 交接与精简工作流（新对话先读这页）
 
-> 更新：2026-12-17。现状是 M0 可运行基线；导入工单 W1、W2、W3a、W3b、W3c、W4、W4R、W7a、W7b 已通过验收与 M4 审阅。仓库已公开：<https://github.com/caronsoraii/anke-video-demo>。制作计划见 `docs/ROADMAP.md`：**真实样本已到位（骨碌碌书 88 前 12 楼，只存本机）**；W4R 已通过，**W5 经 M4 同意取消**；W7a 本地图片绑定 + **W7b 真图上屏**已完成（已绑定图片在预览与导出画真图；未绑定会被导出前检查拦下；绑定仍只存本次页面会话）；下一张 **W6 格式区间**（先按真实样本估占比；可推后）与 R1 端到端；一次派一张，不铺开 M1–M5。  
+> 更新：2026-12-17。现状是 M0 可运行基线；导入工单 W1、W2、W3a、W3b、W3c、W4、W4R、W7a、W7b、W7c 已通过验收与 M4 审阅。仓库已公开：<https://github.com/caronsoraii/anke-video-demo>。制作计划见 `docs/ROADMAP.md`：**真实样本已到位（骨碌碌书 88 前 12 楼，只存本机）**；W4R 已通过，**W5 经 M4 同意取消**；W7a 本地图片绑定 + **W7b 真图上屏** + **W7c 重拆保留图片 src 元信息**已完成（绑定仍只存本次页面会话）；**W6 实测推后**（有效格式约 1%）；下一张 **R1 端到端验收**（真实样本切完整场景 ≤3 分钟、自制编号图、导出抽帧；链路验证非真素材验收）；一次派一张，不铺开 M1–M5。  
 > 给接手的助手：**默认只先读本页 + 用户这一轮的新要求**。不用通读 README、数据契约、进程长文、旧对话或全部截图；需要哪一项再用 `rg`/`read` 取那几行。本页是唯一最小上下文入口。
 
 ## 现在到哪、什么是基线
@@ -47,14 +47,22 @@
 - 过程：M4 首审退回 1 条（label fixed y=702 对 h≥288 图压图）；只改 renderer 那一行为 `Math.min(VIEW_H - 22, y + h + 30)`，补方形/竖图目检 + 官方三档重跑全过；**M4 复审通过，无必须项**。旧 `--import` 11 条夹具与未绑占位卡断言未改；授权改的只有原「W7a 绑定前后哈希相同」→ W7b 真实图片（drawImage spy w/h>0 + hash 变）；新增默认 3 条、export 4 条。
 - M4 非阻塞（未做）：broken 状态（decode 失败仍显示已绑定、可导出到 renderer 才报错；建议 binding.broken、exportImageStatus 把 broken 计入 missing，优先级最高）；jobs/<id>.json 导出后仍带 imageData 会累积，建议用完删/清理；160 MB 是 HTTP JSON 上限（base64 约 +33%，原始图约 120 MB 且 CDP 大消息有风险），文档注明；`readBody` 超限 `req.destroy()` 可能让前端收不到 400 文案，建议 drain+413；`JSON.stringify(project,null,2)` 大 base64 可改不缩进；旧遗留（W4/W7a 的 toast、updateActiveCard 重建等）照旧。另已知边界：`drawImageFrame` 对极小图会等比放大（1×1→620×620），这是 contain 的正常结果。
 
+## 2026-12-17 W7c 通过（重拆保留图片 src 元信息，R1 端到端回归修复）
+
+- 问题（真实样本实测，资料不入库）：改 `#sourceInput` 后点「拆解为分镜」把 project.assets 的 src 清空。原 2298 字/90 节点/17 assets → 只取前 80 行重拆：65 节点/9 image，但 assets 的 src 全空 → imageMatchKey 全 null → 文件夹匹配 0 命中。根因：`splitSource` 默认 `imageAssets=[]`，`#parseButton` 不传 → 空覆盖当前 assets。
+- 改动（2 文件 14 行）：`splitSource(..., { skipConfirm=false, imageAssets=null } = {})`，null 表示未显式提供→在 loadProject 前继承当前 `state.project.assets`（`sourceAssetsArg`，非数组按 []），按同 assetId 写回 `{id,src,alt,width,height}`；显式数组（含 []）只用该数组。`#parseButton` 不传→继承；`handleFile` HTML 传 result.assets、TXT 传 []→不误继承。`check-ui` 在 W7a !withExport 块 HTML 导入 assets 断言后、beforeBindingCanvas 前 +1 条：「W7c 手动重新拆解后仍保留图片 src 元信息」（parse 后 assets 仍 2、src 两条含原 key、#imageBindCount 0 / 2）；旧断言未改，之后原 folder 自动匹配 1/2 继续证明可用。
+- 验证：node --check 过；npm test 25/25；官方 check:ui **29/29**、--import **40/40**、--export **22/22**（约 184s）；真实样本切前 80 行重拆 9 image/9 assets、9 src 全非空、9 imageMatchKey 全非 null、绑定 0 / 9。M4 实测 assetId 来自占位符文本（乱序/中段/删行不改 id）→ 按 id 继承不会错位；**M4 通过，无必须项**。
+- 非阻塞（未做）：重拆后 imageBindings 被 loadProject 清空（W7a 既有设计——只改一个字也要重新选 17 张图；可将来在 assetId+src 完全相同才保留绑定，另起工单）；新断言只覆盖「原样重拆」，M4 手工验证了中段/删行仍正确，建议以后加一条锁语义；重复编号共享同一 src/绑定（合理，记 DATA-CONTRACT）。
+- 契约：手动重拆继承**当前项目同 id** 的 assets 元信息；HTML/TXT 文件导入用显式传入资产（TXT [] 不继承）；assetId 由 `{{img:NNN}}` 文本本身决定，不因重拆重编号。
+
 ## 最小验收阶梯（由便宜到贵，跑够用就停）
 
 | 层级 | 命令/动作 | 何时用 |
 |---|---|---|
 | 0 语法/纯文档 | `node --check 改动文件.mjs` | 只动注释、文档、日志措辞时；纯文档无需测试 |
 | 1 自动单测 | `npm test`（约 0.3 秒，当前 25 条：解析/时间线/本地服务 + 6 条图片匹配） | 改 `src/core` 或 `src/server.mjs` 后必跑 |
-| 2 界面冒烟 | `npm run check:ui`（约数秒，当前 28 条断言，无截图） | 改 UI、交互、样式行为后；也可作为开工前健康检查 |
-| 2b HTML 线性化 | `node scripts/check-ui.mjs --import`（当前 39 条 = 默认 28 + 7 条通用夹具 + 4 条骨碌碌式夹具） | 改 `src/core/html-blocks.js` 或 HTML 导入接线后；真实样本（前 12 楼本机）已核对 |
+| 2 界面冒烟 | `npm run check:ui`（约数秒，当前 29 条断言，无截图） | 改 UI、交互、样式行为后；也可作为开工前健康检查 |
+| 2b HTML 线性化 | `node scripts/check-ui.mjs --import`（当前 40 条 = 默认 29 + 7 条通用夹具 + 4 条骨碌碌式夹具） | 改 `src/core/html-blocks.js` 或 HTML 导入接线后；真实样本（前 12 楼本机）已核对 |
 | 3 真实短导出 | `npm run check:export`（当前 22 条，含 1280×720/11.6s 真导出与新增 6.6s 含图短导出、回放、下载与自清理，约 152 秒） | 改 `renderer.js`、Canvas 美术、导出流程后 |
 | 4 人工看图/成片 | 只截**一张**改动后画面；成片只抽受影响的关键帧或一张精简总览 | 仅在视觉确需人判时；不要把每张 1080p 图都 read 进上下文 |
 | 5 全片重渲染 | `npm run export:demo`（本机约 105 秒，输出约 40 条进度） | 只在要更新最终 1080p 交付时；中间别反复全渲染 |
@@ -115,7 +123,7 @@ W1–W4 已用两轮只读探测（子代理 `deepseek-official/deepseek-flash`�
 - [ ] 下次真要改某个大函数时，再顺手把该函数抽成逻辑段/导出可测小函数；不要为“看起来整齐”全量拆文件或大改架构。
 - [ ] 若某条验收开始反复人工看，就只给 `scripts/check-ui.mjs` 加一条断言，比截图便宜。
 - [ ] 如果用户要新功能：先确认是否值得放弃/延后哪项，先做最短垂直切片，再按上面的阶梯验证；不默认恢复“大而全里程碑冲刺”。
-- [x] 导入方向已立项并重审：工单在 `docs/WORK-ORDERS.md`；W1、W2、W3a、W3b、W3c、W4、W4R、W7a、W7b 已完成；W5 经 M4 同意取消。下一张 **W6 格式区间**（先估真实样本占比，可推后）与 R1 端到端验收（W8/W9 在 R2 后按需）；仍一次一张、等用户点名。
+- [x] 导入方向已立项并重审：工单在 `docs/WORK-ORDERS.md`；W1–W4、W4R、W7a、W7b、W7c 已完成；W5 经 M4 同意取消；**W6 2026-12-17 实测推后（有效格式约 1%）**。下一张 **R1 端到端验收**（真实样本切完整场景 → 自制编号图验证链路 → ≤3分钟导出抽帧；W8/W9 在 R2 后按需）；仍一次一张、等用户点名。
 - [ ] W1 审阅非阻塞建议（未做，待点名）：成功提示标题兜底、读文件错误文案区分、坏节点校验与回滚、12 MB 配额说明、跨项目 `selectedId` 回落断言、自动保存改轮询。
 - [ ] W2 审阅非阻塞建议（未做）：UTF-16 BOM 友好解码；UTF-8 分支也检查纯 ASCII 二进制。不要删 `\uFFFD` 内容检查（能抓纯中文 UTF-16LE）；「无法识别这份文件的编码」分支保留用于运行环境不支持 gb18030 的情形。
 - [x] W3c 已收口 W3a/W3b 三条非阻塞欠账：`{{img:000}}` 口径（001–999 才算 image）、时间线 image 卡标题/footer、用 `ctx.fillText` 捕获断言占位卡文案。仍未纳入：image 的 3.2 秒 / onScreen / `KIND_LABELS.image` 断言、占位卡 `drawSceneTag`。右栏只读断言已通过。
@@ -125,6 +133,7 @@ W1–W4 已用两轮只读探测（子代理 `deepseek-official/deepseek-flash`�
 - [x] W7a 已按 M4 建议的匹配口径完成：按 src 图片 ID 段在本地文件名子串匹配（恰 1 个才绑定）+ 手动绑定兜底；真实样本 17 key 全唯一。原「src basename 匹配 + 内容哈希去重」已废弃（CDN URL 含 `~`/`:`、另存改名、压缩 webp 字节不同）。
 - [ ] W7a 审阅非阻塞（未做）：(1) `handleImageFolderChange` 的 toast 在 `project.assets` 为空（TXT/手动拆解含 `{{img:001}}`）时显示「0 张可手动选择」，其实 image 节点可手动绑——manual 应用「image 节点数−已绑定数」；(2) `updateActiveCard` 里每次全量 `renderImageBindings()`（播放时最多约 0.4 次/秒）会重建 17 行 innerHTML/blob 缩略图、打断 hover/键盘焦点，建议拆成只在绑定/项目变化时全量渲染、updateActiveCard 只切 `is-active`；(3) check-ui 的 `fs.rmSync(bindingFolder)` 在断言前就删目录，依赖 Chrome 已读入内存（当前实跑通过），建议移到断言后或 try/finally；(4) check:export 已在 W7b 期间补跑通过；(5) 子串匹配固有边界：互为子串的 key 或 6 字符短 key 可误配，真实 key 36–40 字符概率极低，已记 DATA-CONTRACT；(6) 会话级绑定不持久——W7b 已把「导出前检查未绑定并给可读提示」写进验收并实现；(7) revealSource 滚动按 `\n`×lineHeight 估算，自动换行会略偏（工单只要求附近，够用）；(8) W4 起遗留照旧。
 - [ ] W7b 审阅非阻塞（未做）：broken 状态（预览 decode 失败 toast 但 binding 留存→UI 显示已绑定/占位卡且可点导出，到 renderer 才报错；建议 binding.broken、exportImageStatus 把 broken 计入 missing，或 decode 失败即 unbind——优先级最高）；jobs/<id>.json 导出完成后仍带 imageData base64，会累积，建议用完删/清理；160 MB 是 HTTP JSON 上限（base64 约 +33%，约原始图 120 MB，CDP 大消息有风险），文档注明；readBody 超限 req.destroy 可能前端收不到 400 文案，建议 drain+413；大 base64 JSON.stringify 可改不缩进；极小图 contain 会放大是已知边界。W4/W7a 其它遗留照旧。
+- [ ] W7c 审阅非阻塞（未做）：重拆后绑定清空（改一个字也要重选 17 张图；W7a 既有设计，建议 assetId+src 相同才保留绑定，另起）；补一条「中段/删行重拆 assetId 保持原文编号」的断言；重复编号共享 src/绑定记 DATA-CONTRACT。
 - [ ] R1 风险：W4 的 HTML 分支上限 20 MB，`source.text` 全文进项目 JSON；自动保存可能触 localStorage 配额（界面有提示但用户未必注意），R2 与坏节点校验一并处理。
 
 ## 新对话可直接这样说

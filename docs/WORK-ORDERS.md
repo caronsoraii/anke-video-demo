@@ -45,12 +45,12 @@
 | W6 | 格式区间 | W4 | 推后（2026-12-17 真实样本实测：有效格式约 1%；见 ROADMAP） |
 | W7a | 图片文件夹绑定与位置互跳（仍显示占位卡） | W3b、W4、W4R | 已完成（2026-12-17，M4 审阅通过） |
 | W7b | 真实图片预览与导出 | W7a | 已完成（2026-12-17，M4 复审通过） |
-| W7c | 重拆保留图片 src 元信息（R1 回归修复） | W7a、W7b | 待派发（下一张） |
+| W7c | 重拆保留图片 src 元信息（R1 回归修复） | W7a、W7b | 已完成（2026-12-17，M4 通过） |
 | W8 | 链接取页（参考） | W4 | 纲要 |
 | W9 | 书签脚本（参考） | W4 | 纲要 |
 | M1 系列 | 解析器规则扩展 | 需要真实样本 | 暂缓 |
 
-2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4 → W4R → W7a → W7b。W4R 后 M4 同意 **取消 W5**（原「只看作者楼层」前提不成立，去噪已由 W4R 吸收）；W7a 已完成（本地图片 ID 段匹配 + 手动绑定、缩略图、位置互跳；绑定只存当前页面会话）；**W7b 已完成**（预览与导出画真图、未绑定导出拦截、时间线文案；M4 首审 label 压图已修复复审通过）。**W6 实测推后**（有效格式约 1%，见 ROADMAP）；**下一张 W7c 重拆保留图片 src 元信息**（R1 端到端回归修复，已展开）→ R1 端到端验收。W8/W9 在 R2 之后按需。同一时间只跑一张。
+2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4 → W4R → W7a → W7b。W4R 后 M4 同意 **取消 W5**（原「只看作者楼层」前提不成立，去噪已由 W4R 吸收）；W7a 已完成（本地图片 ID 段匹配 + 手动绑定、缩略图、位置互跳；绑定只存当前页面会话）；**W7b 已完成**（预览与导出画真图、未绑定导出拦截、时间线文案；M4 首审 label 压图已修复复审通过）。**W6 实测推后**（有效格式约 1%，见 ROADMAP）；**W7c 重拆保留图片 src 元信息已完成**（R1 端到端回归修复）→ 下一张 R1 端到端验收。W8/W9 在 R2 之后按需。同一时间只跑一张。
 
 **2026-12-17 真实样本核对（骨碌碌书 88，前 12 楼）。** 用户给出 <https://www.gululu.world/book/88>；规划方把浏览器已渲染的前 12 楼 DOM 存为 `samples/gululu-book88-floor1-12.html`（约 356 KB，只在本机，`.gitignore` 排除 `samples/`）。真实结构：楼层卡 `div[class*="ContentCard_card"][id="floorN"]`，作者 `[class*="AuthorDetails_infoWrapper"] strong`，正文 `[class*="FloorContent_richText"]`（直接子元素为 `RichTextParagraph_container` 与独立 `img`）；段内有 `RichTextParagraph_inlineCommentNumber`（评论数字）与 `RichTextParagraph_menuBtn`（菜单）。旧 `extractBlocks` 实跑：0 个 `article` → body 兜底 → 1 个楼层、author null；文本混入导航/书名/作者/日期/评论数字/`N条评论`；29 张 asset 里 12 张是头像。**因此做 W4R，已完成并通过 M4。** 另：12 层显示作者全是「王子2326」，页面作者名/头像每层相同；**M4 2026-12-17 判定取消 W5，直接做 W7a。**
 
@@ -646,6 +646,9 @@ const result = await page.evaluate(async ({ origin, html }) => {
 
 **完成定义**：手动重拆保留当前同 id 的资产元信息、HTML/TXT 文件导入仍按显式 assets；自动匹配切片后可用；三档条数 29/40/22 全过。
 
+**审阅记录与实施结果（2026-12-17）**：执行方只改 `src/web/app.js`（+8/-2）与 `scripts/check-ui.mjs`（+8）；`splitSource` 默认 `imageAssets=null`，null 继承当前 `state.project.assets`（在 loadProject 前取）；显式数组（含 []）只用该数组；`#parseButton` 继承，handleFile HTML 用 result.assets、TXT 显式 [] 不继承。新增 1 条断言（29/40/22；旧断言未改）。规划方真实样本复核：切前 80 行重拆 → 65 节点 / 9 image / 9 assets，**9 src 全部非空、9 imageMatchKey 全部非 null**、绑定 0 / 9；执行方另用自制夹具确认 TXT [] 不误继承、重拆前后四字段一致。**M4 通过，无必须项**：实测 assetId 取自占位符文本（乱序/中段/删行不改 id），按 id 继承不会错位；确认两调用点语义与白名单。
+**M4 非阻塞（未做）**：重拆后 loadProject 会清空 imageBindings（W7a 既有设计，改一个字也要重选 17 张图；以后可考虑 assetId+src 相同才保留绑定，另开单）；新断言只覆盖原样重拆，建议以后补「中段/删行 assetId 保持原文编号」语义锁；重复编号共享同一 src/绑定（合理，写入 DATA-CONTRACT）。
+
 ---
 
 ## 后续工单纲要（前置完成后由规划方展开，暂不派发）
@@ -656,7 +659,7 @@ const result = await page.evaluate(async ({ origin, html }) => {
 | W6 | 格式区间 `source.marks[]`：加粗、斜体、颜色、居中；人工改过文案的节点标"格式已丢失" | W4 | 区间按字符偏移，落在 `source.text` 上 |
 | W7a | 已完成（2026-12-17，M4 审阅通过）：图片文件夹绑定、缩略图、原文位置互跳、手动绑定兜底；仍显示 W3b 占位卡 | W3b、W4、W4R | 已按图片 ID 段子串匹配落地；绑定只存会话，不下载远程 src；结果见上 |
 | W7b | 已完成（2026-12-17，M4 复审通过）：真实图片预览与导出、未绑定拦截提示、时间线文案 | W7a | 已落地，结果见上；M4 首审 label 叠图已修 |
-| W7c | 重拆保留图片 src 元信息（R1 回归修复，已展开，待派发） | W7a、W7b | 允许改 app.js + check-ui.mjs；见上 |
+| W7c | 已完成（2026-12-17，M4 通过）：重拆保留图片 src 元信息（R1 回归修复） | W7a、W7b | 改 app.js + check-ui.mjs；见上 |
 | W8 | 链接取页（参考）：本地服务用已有 `playwright-core` 取一次页面 | W4 | 只对已核对、无需登录的站点；失败要给出可读原因和回退指引 |
 | W9 | 书签脚本（参考）：在已登录页面里导出中间 JSON 再导入 | W4 | 复用 W4 的 `extractBlocks`/`linearize` |
 
