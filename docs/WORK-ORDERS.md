@@ -36,7 +36,7 @@
 |---|---|---|---|
 | W1 | 打开项目 JSON | 无 | 已完成（2026-12-17，M4 复审通过） |
 | W2 | 文本导入的编码与体积 | 无 | 已完成（2026-12-17，M4 复审通过） |
-| W3a | 图片占位节点（数据层） | 无 | 待派发 |
+| W3a | 图片占位节点（数据层） | 无 | 已完成（2026-12-17，M4 审阅通过） |
 | W3b | 图片占位画面与右栏 | W3a | 待派发 |
 | W4 | 单文件 HTML 线性化 | 无（占位符约定见 W3a） | 待派发 |
 | W5 | 楼层过滤与去噪 | W4 | 纲要 |
@@ -163,7 +163,7 @@ await ok("GBK 文本文件能读成中文并拆解",
 **允许改动**：`src/core/parser.mjs`、`src/core/timeline.mjs`、`src/core/sample.mjs`、`tests/parser.test.mjs`。
 
 **实施步骤**
-1. `parser.mjs`：在 `if (!trimmed) continue;` 之后加一支：
+1. `parser.mjs`：在循环体内的 `makeNode` 定义之后加一支（`makeNode` 是 `const`，不能放在 `if (!trimmed) continue;` 紧后调用，否则触发 TDZ `ReferenceError`）：
 
 ```js
 const imageLine = trimmed.match(/^\{\{img:(\d{3})\}\}$/);
@@ -183,7 +183,9 @@ if (imageLine) {
 
 **验收**：`node --check src/core/parser.mjs && node --check src/core/timeline.mjs && npm test` → 全部通过，比基线多 3 条。
 
-**完成定义**：三条新用例通过；没有改 `renderer.js` 和 `app.js`；在汇报的"不符"里说明预览里图片镜头现在是什么样子（预期：只有背景，没有字幕）。
+**完成定义**：三条新用例通过；没有改 `renderer.js` 和 `app.js`；在汇报的"不符"里说明预览里图片镜头现在是什么样子。
+
+**已知状态（2026-12-17 M4 审阅）**：`renderer.js` 的 `drawNode` 没有 `image` 分支，会落到 `drawEmpty`，实测显示深色底 + 两行空状态提示「还没有可以放映的分镜」「在左侧放入一段原文，再拆解为分镜。」（无剧情字幕），不是“只有背景”。W3b 是修复该误导性画面的必需收尾，不是可选增强；W3b 完成前，含图片占位符的项目不要导出成片、不要当交付。
 
 ---
 
@@ -192,6 +194,8 @@ if (imageLine) {
 **目标**：图片节点在预览和导出里画出一张"素材未绑定"的占位卡，右栏给出只读说明，不再是空镜头。
 
 **依赖**：W3a 已完成。
+
+**要求**：W3b 不是可选增强。它修复 W3a 已知的误导性空状态画面，该画面也会进入导出成片；W3b 完成前不得导出含图片占位符的项目。另外，现有右栏 `editableInspector` 会把 `image` 节点的 kind 改成 narrative / dialogue，破坏占位符约定，本单必须一并挡掉。
 
 **必读**
 - `src/web/renderer.js`：用 `rg -n "function drawAside|node.kind === \"aside\"|drawFrame" src/web/renderer.js` 定位，读 `drawAside` 的签名和分发链（约 1405–1415 行）。
@@ -202,7 +206,7 @@ if (imageLine) {
 **实施步骤**
 1. `renderer.js`：加 `drawImagePlaceholder(ctx, project, node, lt, duration)`，放在 `drawAside` 旁边。画面内容：沿用现有底图，画一张居中的卡片，标题"图片 {{assetId}}"，副标题"素材尚未绑定 · 原文第 N 行"（N 用 `node.line`）。只用文件里已有的 `label`、`roundRect` 等基础函数，不新增美术，不引入新依赖。在分发链加 `else if (node.kind === "image") drawImagePlaceholder(ctx, project, node, lt, duration);`。
 2. `app.js`：右栏对 `kind === "image"` 显示一段只读说明（图片编号、原文行号、"素材绑定将在后续工单提供"），不提供任何可编辑字段。
-3. `check-ui.mjs`：加 1 条断言。镜头卡带 `kind-${kind}` 类和 `KIND_LABELS` 文字（见 `app.js` 约 295–297 行），所以可以直接用 `.shot-card.kind-image` 定位：
+3. `check-ui.mjs`：加 2 条断言。镜头卡带 `kind-${kind}` 类和 `KIND_LABELS` 文字（见 `app.js` 约 295–297 行），所以可以直接用 `.shot-card.kind-image` 定位：
 
 ```js
 const beforeImage = await hashCanvas();
@@ -217,9 +221,18 @@ await ok("图片占位节点能上屏并画出占位卡",
 
    必须先点那张图片卡再比哈希：拆解完默认停在第一段叙事上，不点的话画布不会变成占位卡。
 
-**验收**：`npm test` 全部通过、条数不变；`npm run check:ui` 全部通过，比基线多 1 条。
+   紧接着（同一张图片卡仍选中）加右栏断言：
 
-**完成定义**：两条通过；`drawImagePlaceholder` 之外没有改 `renderer.js` 的其他绘制函数。
+```js
+await ok("图片节点右栏只读，不出现可编辑的类型 / 字幕字段",
+  (await page.locator("#fieldKind").count()) === 0 &&
+  (await page.locator("#fieldText").count()) === 0 &&
+  (await page.locator("#inspectorBody").innerText()).includes("素材绑定将在后续工单提供"));
+```
+
+**验收**：`npm test` 全部通过、条数不变；`npm run check:ui` 全部通过，比基线多 2 条；因共用脚本，`npm run check:export` 也必须通过（同样多 2 条）。
+
+**完成定义**：上述验收通过；`drawImagePlaceholder` 之外没有改 `renderer.js` 的其他绘制函数。
 
 ---
 

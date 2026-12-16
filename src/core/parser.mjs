@@ -177,6 +177,13 @@ export function parseSource(rawInput, options = {}) {
       };
     };
 
+    // 只有独占一行的图片占位符才生成图片节点；行内占位符按普通正文保留。
+    const imageLine = trimmed.match(/^\{\{img:(\d{3})\}\}$/);
+    if (imageLine) {
+      nodes.push(makeNode("image", { assetId: imageLine[1], text: "" }));
+      continue;
+    }
+
     // 作者手记不是剧情，也不参与骰点解析。
     const aside = trimmed.match(/^(作者碎碎念|作者手记|作者的话|场外手记|PS|Ps|ps)[：:]\s*(.*)$/);
     if (aside) {

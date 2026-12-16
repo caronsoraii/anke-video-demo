@@ -60,7 +60,7 @@ exports/        最终成片、项目 JSON、原文、preview 预览；jobs/ 是
 
 ```powershell
 npm start                    # http://127.0.0.1:4316
-npm test                     # 约 0.3 秒，15 条自动测试
+npm test                     # 约 0.3 秒，18 条自动测试
 npm run check:ui             # 独立临时浏览器走 14 项关键交互，约数秒
 npm run check:export         # 14 项，含真实 1280×720 短片导出、回放、下载并自动清理
 npm run export:demo          # 仅要更新最终 1080p 成片时用：本机约 105 秒、1863 帧

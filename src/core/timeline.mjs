@@ -10,6 +10,7 @@ export function autoDuration(node) {
   if (node.kind === "checkRoll") return 8.2;
   if (node.kind === "valueRoll") return 6.5;
   if (node.kind === "aside") return 4.6;
+  if (node.kind === "image") return 3.2;
   const len = Array.from(node.text || "").length;
   const base = 1.05 + len * 0.145;
   return Math.round(clamp(base, 2.4, 8.4) * 10) / 10;

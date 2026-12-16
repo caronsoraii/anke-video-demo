@@ -180,3 +180,29 @@ test("修改展示时长可覆盖自动估算，但不改原文或骰值", () =>
   assert.equal(node.text, "今日收信一封……咦，收件地址怎么是空的？");
   assert.equal(project.nodes.find((n) => n.id === "line-008").roll.total, 72);
 });
+
+test("整行图片占位符生成图片节点并保留原文", () => {
+  const project = parseSource("{{img:001}}");
+  assert.equal(project.nodes.length, 1);
+  const node = project.nodes[0];
+  assert.equal(node.kind, "image");
+  assert.equal(node.assetId, "001");
+  assert.equal(node.raw, "{{img:001}}");
+});
+
+test("行内图片占位符不拆分节点，原样保留在段落文字中", () => {
+  const project = parseSource("雨下了整晚。{{img:002}}");
+  assert.equal(project.nodes.some((n) => n.kind === "image"), false);
+  assert.equal(project.nodes.length, 1);
+  assert.equal(project.nodes[0].kind, "narrative");
+  assert.equal(project.nodes[0].text, "雨下了整晚。{{img:002}}");
+});
+
+test("含图片占位符的原文中每个节点都锚定到对应的 raw", () => {
+  const text = "雨停之前。\n{{img:001}}\n她把信折好。\n{{img:002}}";
+  const project = parseSource(text);
+  assert.ok(project.nodes.some((n) => n.kind === "image"));
+  for (const node of project.nodes) {
+    assert.equal(project.source.text.slice(node.sourceStart, node.sourceEnd), node.raw);
+  }
+});

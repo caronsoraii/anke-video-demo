@@ -73,5 +73,6 @@ export const KIND_LABELS = {
   choiceRoll: "选项骰",
   valueRoll: "数值骰",
   checkRoll: "数值检定",
-  aside: "作者手记"
+  aside: "作者手记",
+  image: "图片"
 };
