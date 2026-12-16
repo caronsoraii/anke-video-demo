@@ -122,6 +122,14 @@ try {
   await page.locator("#sourceInput").fill("# 占位自检\n\n雨下了整晚。\n{{img:001}}");
   await page.click("#parseButton");
   await page.waitForTimeout(500);
+  await page.evaluate(() => {
+    const originalFillText = CanvasRenderingContext2D.prototype.fillText;
+    window.__drawnText = [];
+    CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+      window.__drawnText.push(String(text));
+      return originalFillText.call(this, text, ...args);
+    };
+  });
   await page.locator(".shot-card.kind-image").click();
   await page.waitForTimeout(300);
   await ok("图片占位节点能上屏并画出占位卡",
@@ -130,6 +138,15 @@ try {
     (await page.locator("#fieldKind").count()) === 0 &&
     (await page.locator("#fieldText").count()) === 0 &&
     (await page.locator("#inspectorBody").innerText()).includes("素材绑定将在后续工单提供"));
+  const imageCardText = (await page.locator(".shot-card.kind-image").innerText()).replace(/\s+/g, " ");
+  await ok("图片镜头时间线卡不再显示空段落",
+    imageCardText.includes("图片 {{001}}") &&
+    imageCardText.includes("占位符 · 素材未绑定") &&
+    !imageCardText.includes("（空段落）") &&
+    !imageCardText.includes("原文叙事"));
+  const drawnImageText = await page.evaluate(() => (window.__drawnText || []).join("|"));
+  await ok("图片占位卡真正写入画布文案",
+    drawnImageText.includes("素材尚未绑定") && drawnImageText.includes("图片占位符"));
   // 这两条断言后当前项目变为 gbk.txt 的 1 段结果；再往后依赖示例项目状态须排在前面或限定 !withExport。
   await page.locator("#fileInput").setInputFiles({
     name: "gbk.txt",

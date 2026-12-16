@@ -178,7 +178,7 @@ export function parseSource(rawInput, options = {}) {
     };
 
     // 只有独占一行的图片占位符才生成图片节点；行内占位符按普通正文保留。
-    const imageLine = trimmed.match(/^\{\{img:(\d{3})\}\}$/);
+    const imageLine = trimmed.match(/^\{\{img:(?!000)(\d{3})\}\}$/);
     if (imageLine) {
       nodes.push(makeNode("image", { assetId: imageLine[1], text: "" }));
       continue;

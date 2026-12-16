@@ -206,3 +206,15 @@ test("含图片占位符的原文中每个节点都锚定到对应的 raw", () =
     assert.equal(project.source.text.slice(node.sourceStart, node.sourceEnd), node.raw);
   }
 });
+
+test("编号 000 的整行图片占位符按普通文本保留，不生成图片节点", () => {
+  const project = parseSource("{{img:000}}");
+  assert.equal(project.nodes.some((n) => n.kind === "image"), false);
+  assert.equal(project.nodes.length, 1);
+  const node = project.nodes[0];
+  assert.equal(node.kind, "narrative");
+  assert.equal(node.text, "{{img:000}}");
+  assert.equal(node.raw, "{{img:000}}");
+  assert.equal(project.source.text.slice(node.sourceStart, node.sourceEnd), node.raw);
+  assert.deepEqual(project.warnings, []);
+});

@@ -267,6 +267,7 @@ function shotCardLabel(node) {
   }
   if (node.kind === "dialogue") return `${node.speaker || "画外音"}：${node.text || ""}`;
   if (node.kind === "aside") return `${node.noteLabel || "作者手记"}（场外）`;
+  if (node.kind === "image") return `图片 {{${node.assetId}}}`;
   return node.text || "（空段落）";
 }
 
@@ -291,7 +292,9 @@ function renderTimeline() {
             : "原文锁定"
         : node.kind === "dialogue"
           ? `${node.speaker || "画外音"} · 原句对白`
-          : "原文叙事";
+          : node.kind === "image"
+            ? "占位符 · 素材未绑定"
+            : "原文叙事";
     parts.push(`<button type="button" role="listitem" class="shot-card kind-${shot.kind}" data-shot-id="${esc(shot.id)}" style="width:${cardWidth(shot.duration)}px" title="${esc(title)}" aria-label="${esc(`${KIND_LABELS[shot.kind]}：${title}，${shot.duration.toFixed(1)} 秒`)}">
       <span class="sc-top"><span>${String(index).padStart(2, "0")}</span><span class="sc-kind">${esc(KIND_LABELS[shot.kind])}</span></span>
       <span class="sc-title">${esc(title)}</span>
