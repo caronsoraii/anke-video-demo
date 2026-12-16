@@ -1,0 +1,1166 @@
+import { BACKGROUNDS, DEMO_TEXT, EXPRESSIONS, KIND_LABELS, SPEAKERS } from "../core/sample.mjs";
+import { parseSource } from "../core/parser.mjs";
+import { autoDuration, deriveTimeline, formatTime, nodeDuration, shotAt } from "../core/timeline.mjs";
+import { drawFrame } from "./renderer.js";
+
+const STORAGE_KEY = "dice-reel-demo-project-v1";
+const $ = (selector) => document.querySelector(selector);
+const $$ = (selector) => [...document.querySelectorAll(selector)];
+const ICON = {
+  lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.5" r="1.3" fill="currentColor" stroke="none"/></svg>',
+  shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 4.5 6v5.5c0 4.4 3.1 7.8 7.5 9.5 4.4-1.7 7.5-5.1 7.5-9.5V6L12 3Z"/><path d="m8.7 12 2.3 2.3 4.4-4.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  bulb: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 18h6M10 21h4"/><path d="M8.5 15a7 7 0 1 1 7 0c-.6.6-1 1.2-1 2h-5c0-.8-.4-1.4-1-2Z"/></svg>',
+  film: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M8 4.5v15M16 4.5v15M3 9.5h5M3 14.5h5M16 9.5h5M16 14.5h5"/></svg>',
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
+  arrow: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-5-5 5 5-5 5"/></svg>'
+};
+
+const canvas = $("#previewCanvas");
+const sourceInput = $("#sourceInput");
+const inspectorBody = $("#inspectorBody");
+
+const state = {
+  project: null,
+  timeline: null,
+  selectedId: null,
+  currentShotId: null,
+  time: 0,
+  playing: false,
+  playOrigin: 0,
+  playWall: 0,
+  raf: 0,
+  undoStack: [],
+  redoStack: [],
+  dirtyEdits: false,
+  lastEditKey: null,
+  lastEditTime: 0,
+  saveTimer: 0,
+  pendingTitle: null,
+  exportJobId: null,
+  exportTimer: 0,
+  exportBusy: false
+};
+
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+}
+
+function toast(message, type = "info") {
+  const stack = $("#toastStack");
+  const node = document.createElement("div");
+  node.className = `toast ${type === "warn" ? "warn" : type === "error" ? "error" : ""}`;
+  node.textContent = message;
+  stack.append(node);
+  window.setTimeout(() => {
+    node.classList.add("is-leaving");
+    window.setTimeout(() => node.remove(), 270);
+  }, 3800);
+}
+
+function normalizeProject(project) {
+  if (!project.theme) project.theme = { style: "novel" };
+  if (!["novel", "collage"].includes(project.theme.style)) project.theme.style = "novel";
+  if (!project.export) project.export = { width: 1920, height: 1080, fps: 30 };
+  if (!project.cover) project.cover = { kicker: "安科原文 · 动态预演", duration: 3.2, seal: "原文保真重演" };
+  if (!Number.isFinite(project.cover.duration)) project.cover.duration = 3.2;
+  if (!Array.isArray(project.nodes)) project.nodes = [];
+  if (!Array.isArray(project.warnings)) project.warnings = [];
+  if (!project.source) project.source = { text: "", paragraphs: project.nodes.length };
+  return project;
+}
+
+function snapshot() {
+  return structuredClone(state.project);
+}
+
+function saveLocalNow() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state.project));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function scheduleSave() {
+  window.clearTimeout(state.saveTimer);
+  state.saveTimer = window.setTimeout(() => {
+    const ok = saveLocalNow();
+    if (ok) {
+      const now = new Date();
+      $("#saveStatus").textContent = `项目已自动保存 · ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    } else {
+      $("#saveStatus").textContent = "浏览器本地存储不可用，请用“保存项目”导出备份";
+    }
+  }, 260);
+}
+
+function loadSaved() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const project = JSON.parse(raw);
+    if (!project || project.schema !== "dice-reel.project/0.1" || !Array.isArray(project.nodes)) return null;
+    return normalizeProject(project);
+  } catch {
+    return null;
+  }
+}
+
+function shotForNode(id) {
+  return state.timeline.shots.find((s) => s.nodeId === id) || null;
+}
+
+function nodeById(id) {
+  return state.project.nodes.find((n) => n.id === id) || null;
+}
+
+function revealTimeForShot(shot) {
+  if (!shot) return 0;
+  const node = shot.nodeId ? nodeById(shot.nodeId) : null;
+  if (shot.kind === "titleCard") return Math.min(shot.duration - 0.2, 1.75);
+  if (!node) return shot.start + shot.duration * 0.62;
+  if (node.kind === "choiceRoll") {
+    const settle = 2.95 * Math.min(1, shot.duration / 7.6);
+    return shot.start + Math.min(shot.duration - 0.45, settle + 1.55);
+  }
+  if (node.kind === "checkRoll" || node.kind === "valueRoll") {
+    return shot.start + Math.min(shot.duration - 0.7, node.kind === "checkRoll" ? 5.7 : 4.9);
+  }
+  if (node.kind === "aside") return shot.start + Math.min(shot.duration - 0.4, shot.duration * 0.68);
+  return shot.start + Math.min(shot.duration - 0.3, Math.max(1.45, shot.duration * 0.7));
+}
+
+function preferredNodeId(project) {
+  const rolls = project.nodes.filter((n) => n.roll);
+  return (rolls.find((n) => n.kind === "choiceRoll") || rolls[0] || project.nodes.find((n) => n.onScreen !== false) || project.nodes[0])?.id || null;
+}
+
+function loadProject(project, { preserveHistory = false } = {}) {
+  state.project = normalizeProject(project);
+  state.timeline = deriveTimeline(state.project);
+  if (!preserveHistory) {
+    state.undoStack = [];
+    state.redoStack = [];
+    state.dirtyEdits = false;
+    state.lastEditKey = null;
+  }
+  const wanted = nodeById(state.selectedId)?.id || preferredNodeId(state.project);
+  state.selectedId = wanted;
+  const shot = wanted ? shotForNode(wanted) : state.timeline.shots[0];
+  state.time = shot ? revealTimeForShot(shot) : 1.4;
+  state.currentShotId = shotAt(state.timeline, state.time).id;
+  sourceInput.value = state.project.source?.text || "";
+  updateSourceCount();
+  renderAll();
+  scheduleSave();
+}
+
+/* ================================ 左栏 ================================ */
+
+function updateSourceCount() {
+  $("#sourceCount").textContent = `${Array.from(sourceInput.value).length} 字符`;
+}
+
+function renderSourceStats() {
+  const nodes = state.project.nodes;
+  const rolls = nodes.filter((n) => n.roll);
+  const dialogues = nodes.filter((n) => n.kind === "dialogue").length;
+  const warnings = state.project.warnings?.length || 0;
+  $("#sourceStats").innerHTML = [
+    `<span><strong>${Array.from(state.project.source.text || "").length}</strong> 字符原文</span>`,
+    `<span><strong>${nodes.length}</strong> 段内容</span>`,
+    `<span><strong>${dialogues}</strong> 段对白</span>`,
+    `<span><strong>${rolls.length}</strong> 条骰点</span>`,
+    warnings ? `<span class="stat-warn"><strong>${warnings}</strong> 处待核对</span>` : ""
+  ].join("");
+  $("#evidenceCount").textContent = `${rolls.length} 条`;
+}
+
+function rollFormulaHtml(node) {
+  const r = node.roll;
+  if (!r) return "";
+  if (node.kind === "choiceRoll") {
+    return `${esc(r.notation)} <span class="form-muted">=</span> <span class="form-hit">${esc(r.rawValue ?? "?")}</span>`;
+  }
+  const raw = `<span>${esc(r.rawValue ?? "?")}</span>`;
+  const mod = r.modifier ? ` <span class="form-plus">${r.modifier > 0 ? "+" : "−"} ${Math.abs(r.modifier)}</span>` : "";
+  const eq = r.modifier || r.total !== r.rawValue ? ` <span class="form-muted">=</span> <span class="form-hit">${esc(r.total ?? "?")}</span>` : "";
+  return `${esc(r.notation)} <span class="form-muted">·</span> ${raw}${mod}${eq}`;
+}
+
+function evidenceHitText(node) {
+  const r = node.roll;
+  if (!r) return "";
+  if (r.status === "warning") {
+    return state.project.warnings.find((w) => w.nodeId === node.id)?.message || "这条记录待人工核对";
+  }
+  if (node.kind === "choiceRoll") {
+    const c = r.chosen;
+    if (!c) return "骰值没有命中候选区间";
+    return `命中${c.from === c.to ? `第 ${c.from} 项` : ` ${c.from}–${c.to} 项`} · ${c.label}`;
+  }
+  const check = r.check;
+  if (check) {
+    if (check.passed === true) return `检定成功 · ${r.total} ${check.phrase} ${check.threshold}`;
+    if (check.passed === false) return `未达门槛 · ${r.total} ${check.phrase} ${check.threshold}`;
+    return "阈值关系待人工核对";
+  }
+  return `原文记录总值 · ${r.total ?? "?"}`;
+}
+
+function renderEvidence() {
+  const rolls = state.project.nodes.filter((n) => n.roll);
+  if (!rolls.length) {
+    $("#evidenceList").innerHTML = '<div class="evidence-empty"><b>还没有识别到骰点记录。</b><br />若原文里确实有已发生的骰点，请检查它是否写成“【1d10：2】”这样的记录。这里不会补骰，也不会猜结果。</div>';
+    return;
+  }
+  $("#evidenceList").innerHTML = rolls
+    .map((node) => {
+      const warn = node.roll.status === "warning";
+      const hit = evidenceHitText(node);
+      return `<button type="button" class="evidence-card ${state.selectedId === node.id ? "is-active" : ""} ${warn ? "is-warning" : ""}" data-node-id="${esc(node.id)}" aria-pressed="${state.selectedId === node.id}">
+        <span class="evidence-top"><span class="evidence-dot ${node.kind === "checkRoll" ? "check" : ""}"></span>${esc(KIND_LABELS[node.kind])}<span class="evidence-lock">${warn ? "待核对" : `${ICON.lock}原文锁定`}</span></span>
+        <div class="evidence-formula">${rollFormulaHtml(node)}</div>
+        <div class="evidence-hit ${node.roll.check?.passed === true ? "pass" : ""} ${warn ? "warn" : ""}"><span class="arrow">${warn ? "!" : "→"}</span><span>${esc(hit)}</span></div>
+      </button>`;
+    })
+    .join("");
+}
+
+/* ================================ 中栏 ================================ */
+
+function renderStyleSwitch() {
+  for (const button of $$(".style-switch button")) {
+    const active = button.dataset.style === (state.project.theme?.style || "novel");
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
+  }
+}
+
+function locationFor(node) {
+  if (!node) return "开场标题 · 片头";
+  if (node.kind === "aside") return "场外手记 · 默认不上屏";
+  if (node.sceneName && node.sceneName !== "未标名的场景") return node.sceneName;
+  return BACKGROUNDS.find((b) => b.id === node.scene)?.label || "演示场景";
+}
+
+function updateCaption(shot) {
+  const node = shot.nodeId ? nodeById(shot.nodeId) : null;
+  const chip = $("#shotKindChip");
+  chip.textContent = KIND_LABELS[shot.kind] || "镜头";
+  chip.className = `shot-kind-chip kind-${shot.kind}`;
+  $("#shotLocation").textContent = locationFor(node);
+}
+
+function cardWidth(duration) {
+  return Math.round(Math.max(94, Math.min(176, duration * 18.5)));
+}
+
+function shotCardLabel(node) {
+  if (!node) return state.project.title || "未命名安科";
+  if (node.kind === "choiceRoll") {
+    return `${node.roll.notation} → ${node.roll.chosen?.label || "待核对"}`;
+  }
+  if (node.kind === "checkRoll" || node.kind === "valueRoll") {
+    return `${node.text || "数值记录"} · ${node.roll.total ?? "?"}`;
+  }
+  if (node.kind === "dialogue") return `${node.speaker || "画外音"}：${node.text || ""}`;
+  if (node.kind === "aside") return `${node.noteLabel || "作者手记"}（场外）`;
+  return node.text || "（空段落）";
+}
+
+function renderTimeline() {
+  const shots = state.timeline.shots;
+  const rolls = state.project.nodes.filter((n) => n.roll).length;
+  const offscreen = state.project.nodes.filter((n) => n.onScreen === false).length;
+  $("#timelineSummary").textContent = `${shots.length} 个上屏镜头 · ${rolls} 条骰点已锁定${offscreen ? ` · ${offscreen} 段场外手记` : ""}`;
+  const parts = [];
+  let index = 0;
+  for (const shot of shots) {
+    const node = shot.nodeId ? nodeById(shot.nodeId) : null;
+    index += 1;
+    const title = shotCardLabel(node);
+    const footer = !node
+      ? "开场 · 片头"
+      : node.roll
+        ? node.kind === "choiceRoll"
+          ? `${node.roll.options?.length || 0} 项候选`
+          : node.roll.check
+            ? `阈值 ${node.roll.check.threshold} · 原文锁定`
+            : "原文锁定"
+        : node.kind === "dialogue"
+          ? `${node.speaker || "画外音"} · 原句对白`
+          : "原文叙事";
+    parts.push(`<button type="button" role="listitem" class="shot-card kind-${shot.kind}" data-shot-id="${esc(shot.id)}" style="width:${cardWidth(shot.duration)}px" title="${esc(title)}" aria-label="${esc(`${KIND_LABELS[shot.kind]}：${title}，${shot.duration.toFixed(1)} 秒`)}">
+      <span class="sc-top"><span>${String(index).padStart(2, "0")}</span><span class="sc-kind">${esc(KIND_LABELS[shot.kind])}</span></span>
+      <span class="sc-title">${esc(title)}</span>
+      <span class="sc-foot">${node?.roll ? '<span class="sc-dice-pip"><i></i><i></i><i></i></span>' : ""}<span>${esc(footer)}</span><span class="sc-duration">${shot.duration.toFixed(1)} 秒</span></span>
+    </button>`);
+  }
+  // 不参与成片的段落保留为“场外”卡片，仍可点开检查和重新启用。
+  for (const node of state.project.nodes) {
+    if (shotForNode(node.id)) continue;
+    index += 1;
+    const title = shotCardLabel(node);
+    parts.push(`<button type="button" role="listitem" class="shot-card is-offscreen kind-${node.kind}" data-node-id="${esc(node.id)}" style="width:${cardWidth(nodeDuration(node))}px" title="${esc(title)}" aria-label="场外手记：${esc(title)}，当前不参与成片">
+      <span class="sc-top"><span>${String(index).padStart(2, "0")}</span><span class="sc-kind">${esc(KIND_LABELS[node.kind])}</span></span>
+      <span class="sc-title">${esc(title)}</span>
+      <span class="sc-foot"><span>不参与成片</span><span class="sc-duration">场外</span></span>
+    </button>`);
+  }
+  $("#timelineTrack").innerHTML = parts.join("");
+  updateActiveCard();
+  window.requestAnimationFrame(() => {
+    const active = document.querySelector(".shot-card.is-active");
+    if (!active) return;
+    const track = $("#timelineTrack");
+    const left = active.offsetLeft;
+    const right = left + active.offsetWidth;
+    const visibleLeft = track.scrollLeft + 8;
+    const visibleRight = track.scrollLeft + track.clientWidth - 34;
+    if (left < visibleLeft || right > visibleRight) {
+      track.scrollLeft = Math.max(0, left - Math.round(track.clientWidth * 0.3));
+    }
+  });
+}
+
+function updateActiveCard() {
+  for (const el of $$(".shot-card.is-active")) el.classList.remove("is-active");
+  const key = state.selectedId || state.currentShotId || "opening";
+  const active = [...$$(".shot-card")].find((el) => (el.dataset.shotId || el.dataset.nodeId) === key);
+  if (active) active.classList.add("is-active");
+}
+
+function drawNow() {
+  drawFrame(canvas, state.project, state.time);
+}
+
+function updateTransport() {
+  const total = state.timeline.total;
+  const t = Math.max(0, Math.min(state.time, total));
+  $("#timeNow").textContent = formatTime(t, true);
+  $("#timeTotal").textContent = formatTime(total, false);
+  const scrub = $("#scrubber");
+  scrub.max = String(total);
+  scrub.value = String(t);
+  scrub.style.setProperty("--fill", `${total ? (t / total) * 100 : 0}%`);
+}
+
+function updatePlayButton() {
+  const button = $("#playButton");
+  button.classList.toggle("is-playing", state.playing);
+  button.setAttribute("aria-label", state.playing ? "暂停预演" : "播放预演");
+  button.title = state.playing ? "暂停预演（空格）" : "播放预演（空格）";
+}
+
+function followCurrentShot() {
+  const shot = shotAt(state.timeline, state.time);
+  const nextSelected = shot.nodeId || null;
+  if (state.currentShotId !== shot.id || state.selectedId !== nextSelected) {
+    const selectionChanged = state.selectedId !== nextSelected;
+    state.currentShotId = shot.id;
+    state.selectedId = nextSelected;
+    updateCaption(shot);
+    updateActiveCard();
+    if (selectionChanged) renderInspector();
+  }
+}
+
+function pausePlayback() {
+  if (!state.playing) return;
+  state.playing = false;
+  window.cancelAnimationFrame(state.raf);
+  updatePlayButton();
+}
+
+function playLoop(now) {
+  if (!state.playing) return;
+  const total = state.timeline.total;
+  const next = state.playOrigin + (now - state.playWall) / 1000;
+  if (next >= total) {
+    state.time = Math.max(0, total - 0.001);
+    state.playing = false;
+    followCurrentShot();
+    drawNow();
+    updateTransport();
+    updatePlayButton();
+    return;
+  }
+  state.time = next;
+  followCurrentShot();
+  drawNow();
+  updateTransport();
+  state.raf = window.requestAnimationFrame(playLoop);
+}
+
+function startPlayback() {
+  if (state.playing) return;
+  if (state.time >= state.timeline.total - 0.04) state.time = 0;
+  state.playing = true;
+  state.playOrigin = state.time;
+  state.playWall = performance.now();
+  updatePlayButton();
+  state.raf = window.requestAnimationFrame(playLoop);
+}
+
+function togglePlayback() {
+  if (state.playing) pausePlayback();
+  else startPlayback();
+}
+
+function seekTo(time, { follow = true } = {}) {
+  if (state.playing) pausePlayback();
+  state.time = Math.max(0, Math.min(state.timeline.total - 0.001, Number(time) || 0));
+  if (follow) followCurrentShot();
+  drawNow();
+  updateTransport();
+}
+
+function selectShot(shot) {
+  if (!shot) return;
+  pausePlayback();
+  state.selectedId = shot.nodeId || null;
+  state.currentShotId = shot.id;
+  state.time = revealTimeForShot(shot);
+  updateCaption(shot);
+  updateActiveCard();
+  renderInspector();
+  drawNow();
+  updateTransport();
+}
+
+function selectNodeById(id, { jump = true } = {}) {
+  const node = nodeById(id);
+  if (!node) return;
+  const shot = shotForNode(id);
+  if (shot && jump) {
+    selectShot(shot);
+    return;
+  }
+  pausePlayback();
+  state.selectedId = id;
+  updateActiveCard();
+  renderInspector();
+}
+
+function stepShot(direction) {
+  pausePlayback();
+  const shots = state.timeline.shots;
+  let idx = shots.findIndex((s) => s.id === state.currentShotId);
+  if (idx < 0) idx = 0;
+  const next = Math.max(0, Math.min(shots.length - 1, idx + direction));
+  if (next === idx) return;
+  selectShot(shots[next]);
+}
+
+function goToStart() {
+  pausePlayback();
+  const opening = state.timeline.shots[0];
+  state.selectedId = null;
+  state.currentShotId = opening.id;
+  state.time = 1.15;
+  updateCaption(opening);
+  updateActiveCard();
+  renderInspector();
+  drawNow();
+  updateTransport();
+}
+
+/* ================================ 右栏 ================================ */
+
+function optionsHtml(items, selected) {
+  return items.map((item) => `<option value="${esc(item.id)}" ${item.id === selected ? "selected" : ""}>${esc(item.label)}</option>`).join("");
+}
+
+function backgroundField(node) {
+  return `<div class="field-group"><label for="fieldBackground">画面场景 <small>演示用原创矢量底图</small></label><select id="fieldBackground" data-field="scene">${optionsHtml(BACKGROUNDS, node.scene)}</select></div>`;
+}
+
+function expressionField(node) {
+  return `<div class="field-group"><label for="fieldExpression">角色表情 <small>只改变绘制神态</small></label><select id="fieldExpression" data-field="expression">${optionsHtml(EXPRESSIONS, node.expression || "neutral")}</select></div>`;
+}
+
+function durationField(node, { cover = false } = {}) {
+  const auto = !cover && node.duration === null;
+  const value = cover ? state.project.cover.duration : nodeDuration(node);
+  const autoLabel = cover ? "片头时长" : auto ? "自动估算" : "手动设定";
+  return `<div class="field-group">
+    <label for="${cover ? "coverDuration" : "nodeDuration"}"><span>镜头停留 <small class="duration-mode">${autoLabel}</small></span><small>单位：秒</small></label>
+    <div class="duration-control">
+      <input id="${cover ? "coverDuration" : "nodeDuration"}" type="range" min="${cover ? 1.5 : 2}" max="${cover ? 8 : 14}" step="0.1" value="${value.toFixed(1)}" data-field="${cover ? "coverDuration" : "duration"}" aria-label="镜头停留时间" />
+      <span class="duration-value" id="${cover ? "coverDurationValue" : "nodeDurationValue"}">${value.toFixed(1)} 秒</span>
+      ${cover ? "" : `<button type="button" class="duration-auto" data-action="auto-duration" ${auto ? "hidden" : ""}>恢复自动</button>`}
+    </div>
+  </div>`;
+}
+
+function coverInspector() {
+  const cover = state.project.cover;
+  return `<div class="type-summary"><span class="type-badge titleCard"><i></i>片头 · 标题卡</span><span class="line-ref">自动生成</span></div>
+    <div class="intro-card">
+      <span class="intro-icon">${ICON.film}</span>
+      <h3>先给故事一张入场签。</h3>
+      <p>片头来自原文的标题行与你的片名设定，不会改动剧情。切换皮肤后，它会分别变成书法开场或大字报封面。</p>
+      <div class="intro-facts"><div><strong>${state.timeline.shots.length}</strong><span>上屏镜头</span></div><div><strong>${state.project.nodes.filter((n) => n.roll).length}</strong><span>骰点锁定</span></div><div><strong>${state.project.nodes.filter((n) => n.kind === "dialogue").length}</strong><span>原句对白</span></div></div>
+    </div>
+    <div class="fields-stack">
+      <div class="field-group"><label for="coverTitle">片名</label><input id="coverTitle" type="text" maxlength="30" data-cover-field="title" value="${esc(state.project.title)}" /></div>
+      <div class="field-group"><label for="coverSubtitle">题记 · 副标题</label><input id="coverSubtitle" type="text" maxlength="40" data-cover-field="subtitle" value="${esc(state.project.subtitle)}" /></div>
+      <div class="field-group"><label for="coverKicker">片头上方小引 <small>像书页眉题</small></label><input id="coverKicker" type="text" maxlength="26" data-cover-field="kicker" value="${esc(cover.kicker || "")}" /></div>
+      ${durationField(null, { cover: true })}
+    </div>
+    <div class="inspector-tip">${ICON.bulb}<span>点“播一遍”时，片头结束后会自动进入下一镜。想直接看开场，可以按 Home 或点时间线的第一格。</span></div>`;
+}
+
+function rollInspector(node) {
+  const r = node.roll;
+  const original = node.raw?.match(/[【\[][^】\]]+[】\]]/)?.[0] || node.raw || "";
+  let formula;
+  if (node.kind === "choiceRoll") {
+    formula = `<span>${esc(r.notation)}</span><span class="lf-operation">=</span><span class="lf-total">${esc(r.rawValue ?? "?")}</span>`;
+  } else {
+    const raw = `<span>${esc(r.rawValue ?? "?")}</span>`;
+    const mod = r.modifier ? `<span class="lf-plus">${r.modifier > 0 ? "+" : "−"} ${Math.abs(r.modifier)}</span>` : "";
+    const eq = `<span class="lf-operation">=</span>`;
+    formula = `<span>${esc(r.notation)}</span><span class="lf-operation">·</span>${raw}${mod ? `<span class="lf-operation">${mod}</span>` : ""}${eq}<span class="lf-total">${esc(r.total ?? "?")}</span>`;
+  }
+  let resultLine = "";
+  let resultClass = "";
+  if (r.status === "warning") {
+    resultLine = state.project.warnings.find((w) => w.nodeId === node.id)?.message || "这条记录待人工核对";
+    resultClass = "fail";
+  } else if (node.kind === "choiceRoll" && r.chosen) {
+    const c = r.chosen;
+    resultLine = `原文命中 · ${c.from === c.to ? `第 ${c.from} 项` : `${c.from}–${c.to} 项`}：${c.label}`;
+  } else if (r.check) {
+    resultClass = r.check.passed === true ? "pass" : r.check.passed === false ? "fail" : "";
+    const verdict = r.check.passed === true ? "检定成功" : r.check.passed === false ? "未达门槛" : "待人工核对";
+    resultLine = `${verdict} · ${r.total ?? "?"} ${r.check.phrase} ${r.check.threshold}`;
+  } else {
+    resultLine = `原文记录总值 · ${r.total ?? "?"}`;
+  }
+  const editableExpression = ["dialogue", "checkRoll", "valueRoll"].includes(node.kind);
+  const fields = [
+    backgroundField(node),
+    editableExpression ? expressionField(node) : "",
+    durationField(node)
+  ].join("");
+  return `<div class="type-summary"><span class="type-badge ${esc(node.kind)}"><i></i>${esc(KIND_LABELS[node.kind])}</span><span class="line-ref">原文第 ${node.line} 行</span></div>
+    <div class="lock-card">
+      <div class="lock-card-head">${ICON.lock}<span style="margin:0;border:0;padding:0;color:inherit;font:inherit;letter-spacing:inherit">原文骰值</span><span>只读 · 不可重掷</span></div>
+      <div class="lock-formula">${formula}</div>
+      <div class="lock-source">原文写法：<code>${esc(original)}</code></div>
+      <div class="lock-result-line ${resultClass}"><i></i><span>${esc(resultLine)}</span></div>
+    </div>
+    <p class="lock-note">${ICON.shield}<span>骰值来自原文字面记录。下面的设置只改变底图、神态与节奏，不会重骰，也不能在这里改动数字。</span></p>
+    <div class="inspector-divider"></div>
+    <div class="fields-stack">${fields}</div>
+    <div class="inspector-tip">${ICON.lock}<span>骰点镜头固定在成片中保留。若原文记错了骰点，请回到左侧修改原文后重新拆解；本工具不提供“重掷到满意”的出口。</span></div>`;
+}
+
+function editableInspector(node) {
+  const knownSpeaker = !!SPEAKERS[node.speaker];
+  const editedFlag = node.edited ? '<span class="edit-flag">字幕已人工校对</span>' : "";
+  const speakerChoices = [
+    ...Object.keys(SPEAKERS).map((name) => ({ name, label: name, bound: true })),
+    ...(node.speaker && !SPEAKERS[node.speaker] ? [{ name: node.speaker, label: `${node.speaker}（未绑定演示角色）`, bound: false }] : [])
+  ];
+  const speakerField = node.kind === "dialogue"
+    ? `<div class="field-group"><label for="fieldSpeaker">说话人 <small>决定字幕名牌与立绘焦点</small></label><select id="fieldSpeaker" data-field="speaker">${speakerChoices.map((s) => `<option value="${esc(s.name)}" ${s.name === node.speaker ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select></div>`
+    : "";
+  const expression = node.kind === "dialogue" && knownSpeaker ? expressionField(node) : "";
+  const typeField = node.kind === "aside"
+    ? ""
+    : `<div class="field-group"><label for="fieldKind">呈现类型 <small>可人工校正对白 / 旁白</small></label><select id="fieldKind" data-field="kind"><option value="narrative" ${node.kind === "narrative" ? "selected" : ""}>叙事 · 画外字幕</option><option value="dialogue" ${node.kind === "dialogue" ? "selected" : ""}>对白 · 名牌加立绘</option></select></div>`;
+  const onCopy = node.kind === "aside" ? "打开后以信纸手记样式放到片尾" : "关闭后仍保留在项目中，只从预演与成片略过";
+  const switchField = `<label class="switch-row"><input type="checkbox" data-field="onScreen" ${node.onScreen !== false ? "checked" : ""} /><span class="switch-track"></span><span class="switch-copy"><strong>${node.kind === "aside" ? "允许这篇手记上屏" : "让这一段进入成片"}</strong><small>${onCopy}</small></span></label>`;
+  const specialIntro = node.kind === "aside"
+    ? `<div class="intro-card"><span class="intro-icon">${ICON.film}</span><h3>这是场外手记，不是剧情。</h3><p>程序把它与正文和骰点分开保存。默认不占片长；如果你想保留作者的碎碎念，可以打开下方开关，它会以一张信纸进入片尾。</p></div>`
+    : "";
+  const textareaLabel = node.kind === "dialogue" ? "字幕文案 · 对白" : node.kind === "aside" ? "手记文案" : "字幕文案 · 旁白";
+  return `<div class="type-summary"><span class="type-badge ${esc(node.kind)}"><i></i>${esc(KIND_LABELS[node.kind])}</span>${editedFlag}<span class="line-ref">原文第 ${node.line} 行</span></div>
+    ${specialIntro}
+    <div class="fields-stack">
+      <div class="field-group"><label for="fieldText">${textareaLabel} <small>可校对，不改左侧原文</small></label><textarea id="fieldText" data-field="text" rows="3" spellcheck="false">${esc(node.text || "")}</textarea>${node.edited ? '<p class="edited-hint">这版字幕经过人工校对，左侧证据仍保留原始文本。</p>' : ""}</div>
+      ${typeField}${speakerField}${expression}
+      ${node.kind === "aside" ? "" : backgroundField(node)}
+      ${durationField(node)}
+    </div>
+    ${switchField}
+    <div class="inspector-tip">${ICON.bulb}<span>${node.kind === "aside" ? "场外手记不参与骰点识别，也不会被误当作叙事或角色发言。" : "这里只改变这段话怎么被看见。若想更正故事内容或骰点，请修改左侧原文并重新拆解。"}</span></div>`;
+}
+
+function renderInspector() {
+  const node = state.selectedId ? nodeById(state.selectedId) : null;
+  if (!node) {
+    inspectorBody.innerHTML = coverInspector();
+    inspectorBody.scrollTop = 0;
+    return;
+  }
+  inspectorBody.innerHTML = node.roll ? rollInspector(node) : editableInspector(node);
+  inspectorBody.scrollTop = 0;
+}
+
+function updateUndoButtons() {
+  $("#undoButton").disabled = state.undoStack.length === 0;
+  $("#redoButton").disabled = state.redoStack.length === 0;
+}
+
+function updateProjectHeader() {
+  $("#headerTitle").textContent = state.project.title || "未命名安科";
+  document.title = `${state.project.title || "未命名安科"} · 骰幕`;
+}
+
+function renderAll() {
+  state.timeline = deriveTimeline(state.project);
+  updateProjectHeader();
+  renderStyleSwitch();
+  renderSourceStats();
+  renderEvidence();
+  renderTimeline();
+  renderInspector();
+  updateUndoButtons();
+  updateCaption(shotAt(state.timeline, state.time));
+  drawNow();
+  updateTransport();
+  updatePlayButton();
+}
+
+/* ================================ 修改与历史 ================================ */
+
+function recordEdit(mutator, { light = false, coalesceKey = null } = {}) {
+  const now = performance.now();
+  const coalesce = !!coalesceKey && state.lastEditKey === coalesceKey && now - state.lastEditTime < 900;
+  if (!coalesce) {
+    state.undoStack.push(snapshot());
+    if (state.undoStack.length > 80) state.undoStack.shift();
+    state.redoStack = [];
+  }
+  state.lastEditKey = coalesceKey;
+  state.lastEditTime = now;
+  mutator(state.project);
+  state.dirtyEdits = true;
+  normalizeProject(state.project);
+  state.timeline = deriveTimeline(state.project);
+  if (state.time > state.timeline.total - 0.001) state.time = Math.max(0, state.timeline.total - 0.001);
+  if (light) {
+    updateProjectHeader();
+    updateUndoButtons();
+    drawNow();
+    updateTransport();
+  } else {
+    renderAll();
+  }
+  scheduleSave();
+}
+
+function undo() {
+  if (!state.undoStack.length) return;
+  pausePlayback();
+  const previous = state.undoStack.pop();
+  state.redoStack.push(snapshot());
+  state.project = normalizeProject(previous);
+  state.lastEditKey = null;
+  state.timeline = deriveTimeline(state.project);
+  if (state.selectedId && !nodeById(state.selectedId)) state.selectedId = preferredNodeId(state.project);
+  state.time = Math.min(state.time, Math.max(0, state.timeline.total - 0.001));
+  renderAll();
+  scheduleSave();
+  toast("已撤销上一步修改");
+}
+
+function redo() {
+  if (!state.redoStack.length) return;
+  pausePlayback();
+  const next = state.redoStack.pop();
+  state.undoStack.push(snapshot());
+  state.project = normalizeProject(next);
+  state.lastEditKey = null;
+  state.timeline = deriveTimeline(state.project);
+  if (state.selectedId && !nodeById(state.selectedId)) state.selectedId = preferredNodeId(state.project);
+  state.time = Math.min(state.time, Math.max(0, state.timeline.total - 0.001));
+  renderAll();
+  scheduleSave();
+  toast("已重做这一步修改");
+}
+
+/* ================================ 导入与保存 ================================ */
+
+function askDiscardEdits(actionLabel) {
+  if (!state.dirtyEdits) return true;
+  return window.confirm(`当前项目的展示修改会被替换，然后${actionLabel}。原文本身不会被改写，导出的文件也不会被删除。\n\n继续吗？`);
+}
+
+function splitSource(text, fallbackTitle = null, { skipConfirm = false } = {}) {
+  if (!String(text).trim()) {
+    toast("原文是空的。先放入一段已有安科原文，再拆解为分镜。", "warn");
+    return;
+  }
+  if (!skipConfirm && !askDiscardEdits("重新拆解原文")) return;
+  const style = state.project.theme?.style || "novel";
+  let project;
+  try {
+    project = parseSource(text, { style, fallbackTitle: fallbackTitle || state.project.title || "未命名安科" });
+  } catch (error) {
+    toast(`拆解时遇到问题：${error.message}`, "error");
+    return;
+  }
+  if (!project.nodes.length) {
+    toast("没有拆出可上屏的段落。检查原文是否为空，或至少写一行普通文字。", "warn");
+    return;
+  }
+  state.pendingTitle = null;
+  state.selectedId = null;
+  state.currentShotId = null;
+  loadProject(project);
+  const rolls = project.nodes.filter((n) => n.roll).length;
+  if (project.warnings.length) {
+    toast(`已拆出 ${project.nodes.length} 段、${rolls} 条骰点；另有 ${project.warnings.length} 处写法待人工核对，已保留原文。`, "warn");
+  } else {
+    toast(`拆解完成：${project.nodes.length} 段内容，${rolls} 条骰点原值已锁定。`, "success");
+  }
+}
+
+async function handleFile(file) {
+  if (!file) return;
+  if (file.size > 2 * 1024 * 1024) {
+    toast("这份原文超过 2 MB，演示版先支持较短的安科文本。", "warn");
+    return;
+  }
+  try {
+    const text = await file.text();
+    if (!askDiscardEdits("导入所选原文")) return;
+    sourceInput.value = text;
+    updateSourceCount();
+    const base = file.name.replace(/\.[^.]+$/, "");
+    splitSource(text, base || "导入的安科", { skipConfirm: true });
+  } catch (error) {
+    toast(`文件没有读成功：${error.message}`, "error");
+  }
+}
+
+async function handleProjectFile(file) {
+  if (!file) return;
+  if (file.size === 0) {
+    toast("这个文件是空的", "warn");
+    return;
+  }
+  if (file.size > 12 * 1024 * 1024) {
+    toast("这份项目文件超过 12 MB", "warn");
+    return;
+  }
+  let project;
+  try {
+    project = JSON.parse(await file.text());
+  } catch {
+    toast("这不是有效的 JSON 文件", "warn");
+    return;
+  }
+  if (!project || project.schema !== "dice-reel.project/0.1" || !Array.isArray(project.nodes)) {
+    toast("这不是骰幕项目文件", "warn");
+    return;
+  }
+  if (!askDiscardEdits("打开项目")) return;
+  loadProject(project);
+  toast(`已打开项目《${state.project.title}》：${state.project.nodes.length} 段内容。`, "success");
+}
+
+function downloadProjectJson() {
+  const name = (state.project.title || "未命名安科").replace(/[\\/:*?"<>|]/g, " ").trim() || "未命名安科";
+  const blob = new Blob([JSON.stringify(state.project, null, 2)], { type: "application/json;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${name}-骰幕项目.json`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  saveLocalNow();
+  toast("项目文件已保存，可在文本编辑器里查看版本化的原文证据与分镜字段。", "success");
+}
+
+/* ================================ 导出 ================================ */
+
+function showExportPanel(name) {
+  for (const id of ["exportIntro", "exportProgress", "exportDone", "exportError"]) {
+    const el = document.getElementById(id);
+    el.hidden = el.id !== `export${name[0].toUpperCase()}${name.slice(1)}`;
+  }
+}
+
+function openExportModal() {
+  pausePlayback();
+  state.exportBusy = false;
+  state.exportJobId = null;
+  window.clearTimeout(state.exportTimer);
+  const styleLabel = state.project.theme?.style === "collage" ? "漫画拼贴" : "视觉小说";
+  $("#exportStyleLabel").textContent = styleLabel;
+  $("#exportDurationLabel").textContent = formatTime(state.timeline.total, false);
+  $("#exportShotsLabel").textContent = `${state.timeline.shots.length} 个`;
+  $("#exportRollsLabel").textContent = `${state.project.nodes.filter((n) => n.roll).length} 条`;
+  $("#exportWidth").value = String([1280, 1920].includes(Number(state.project.export?.width)) ? state.project.export.width : 1920);
+  $("#exportVideo").removeAttribute("src");
+  $("#exportVideo").load?.();
+  showExportPanel("intro");
+  $("#exportModal").hidden = false;
+  $("#exportStart").disabled = false;
+  $("#exportClose").disabled = false;
+  window.setTimeout(() => $("#exportStart").focus(), 60);
+}
+
+function closeExportModal() {
+  if (state.exportBusy) {
+    toast("正在渲染中，请等成片完成后再关闭窗口。", "warn");
+    return;
+  }
+  window.clearTimeout(state.exportTimer);
+  state.exportTimer = 0;
+  const video = $("#exportVideo");
+  video.pause?.();
+  $("#exportModal").hidden = true;
+}
+
+function exportFail(message) {
+  state.exportBusy = false;
+  window.clearTimeout(state.exportTimer);
+  $("#exportClose").disabled = false;
+  showExportPanel("error");
+  $("#exportErrorDetail").textContent = message || "本机渲染器没有返回结果，请稍后再试。";
+}
+
+async function pollExport(jobId) {
+  if (!jobId || state.exportJobId !== jobId) return;
+  try {
+    const response = await fetch(`/api/export/${encodeURIComponent(jobId)}`, { cache: "no-store" });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || "查询导出进度失败");
+    const job = data.job;
+    if (state.exportJobId !== jobId) return;
+    const pct = Math.max(0, Math.min(1, Number(job.progress) || 0));
+    $("#exportProgressBar").style.width = `${Math.round(pct * 100)}%`;
+    $("#exportPercent").textContent = `${Math.round(pct * 100)}%`;
+    if (pct < 0.04) $("#exportStatusLine").textContent = "正在热身浏览器与画面引擎，装载原文分镜。";
+    else if (pct < 0.13) $("#exportStatusLine").textContent = "正在画片头与开场底色。";
+    else if (pct < 0.95) $("#exportStatusLine").textContent = "正在逐帧绘制，并把画面流送入本机编码器。请先不要关闭页面。";
+    else $("#exportStatusLine").textContent = "画面已画完，正在封装 MP4 成片并检查文件。";
+    if (job.status === "done") {
+      state.exportBusy = false;
+      $("#exportProgressBar").style.width = "100%";
+      $("#exportPercent").textContent = "100%";
+      const video = $("#exportVideo");
+      video.src = job.download;
+      const link = $("#exportDownload");
+      link.href = job.download;
+      const safe = (state.project.title || "安科短片").replace(/[\\/:*?"<>|]/g, " ").trim() || "安科短片";
+      link.download = `${safe}-骰幕演示成片.mp4`;
+      $("#exportClose").disabled = false;
+      showExportPanel("done");
+      toast("成片已经出炉，可以回放或下载 MP4。", "success");
+      return;
+    }
+    if (job.status === "failed") {
+      exportFail(job.error || "渲染器未能完成这支成片。");
+      return;
+    }
+    state.exportTimer = window.setTimeout(() => pollExport(jobId), 700);
+  } catch (error) {
+    exportFail(`读取导出进度时断开：${error.message}`);
+  }
+}
+
+async function startExport() {
+  if (state.exportBusy) return;
+  state.exportBusy = true;
+  const width = Number($("#exportWidth").value) === 1280 ? 1280 : 1920;
+  const height = Math.round((width * 9) / 16);
+  state.project.export = { width, height, fps: 30 };
+  saveLocalNow();
+  $("#exportStart").disabled = true;
+  $("#exportClose").disabled = true;
+  $("#exportProgressBar").style.width = "0%";
+  $("#exportPercent").textContent = "0%";
+  $("#exportStatusLine").textContent = "正在启动本机渲染器……";
+  showExportPanel("progress");
+  try {
+    const response = await fetch("/api/export", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(state.project) });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || "导出请求没有被接受");
+    state.exportJobId = data.job.id;
+    state.exportTimer = window.setTimeout(() => pollExport(state.exportJobId), 450);
+  } catch (error) {
+    exportFail(`导出没有启动：${error.message}`);
+  }
+}
+
+/* ================================ 事件绑定 ================================ */
+
+function bindEvents() {
+  sourceInput.addEventListener("input", updateSourceCount);
+  $("#parseButton").addEventListener("click", () => splitSource(sourceInput.value));
+  $("#importButton").addEventListener("click", () => $("#fileInput").click());
+  $("#fileInput").addEventListener("change", async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    await handleFile(file);
+  });
+  $("#openButton").addEventListener("click", () => $("#projectInput").click());
+  $("#projectInput").addEventListener("change", async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    await handleProjectFile(file);
+  });
+  $("#sampleButton").addEventListener("click", () => {
+    if (!askDiscardEdits("载入原创示例《雾港夜班邮局》")) return;
+    const style = state.project.theme?.style || "novel";
+    state.selectedId = null;
+    state.currentShotId = null;
+    state.pendingTitle = null;
+    const project = parseSource(DEMO_TEXT, { style });
+    loadProject(project);
+    toast("已载入原创示例《雾港夜班邮局》：2 条骰点，13 段内容。", "success");
+  });
+  $("#saveButton").addEventListener("click", downloadProjectJson);
+  $("#undoButton").addEventListener("click", undo);
+  $("#redoButton").addEventListener("click", redo);
+
+  $("#evidenceList").addEventListener("click", (event) => {
+    const card = event.target.closest("[data-node-id]");
+    if (card) selectNodeById(card.dataset.nodeId);
+  });
+  $$(".style-switch button").forEach((button) => {
+    button.addEventListener("click", () => {
+      const style = button.dataset.style;
+      if (style === state.project.theme.style) return;
+      pausePlayback();
+      recordEdit((project) => { project.theme.style = style; }, { light: true, coalesceKey: null });
+      renderStyleSwitch();
+      drawNow();
+      toast(style === "novel" ? "已换成“视觉小说”：全幅场景、双角色与字幕框。" : "已换成“漫画拼贴”：纸雕分镜、半调网点与大字字幕。", "info");
+    });
+  });
+
+  $("#playButton").addEventListener("click", togglePlayback);
+  $("#restartButton").addEventListener("click", goToStart);
+  $("#prevButton").addEventListener("click", () => stepShot(-1));
+  $("#nextButton").addEventListener("click", () => stepShot(1));
+  $("#scrubber").addEventListener("input", (event) => seekTo(Number(event.target.value)));
+  const track = $("#timelineTrack");
+  track.addEventListener("click", (event) => {
+    const card = event.target.closest(".shot-card");
+    if (!card) return;
+    if (card.dataset.shotId) selectShot(state.timeline.shots.find((s) => s.id === card.dataset.shotId));
+    else if (card.dataset.nodeId) selectNodeById(card.dataset.nodeId);
+  });
+  track.addEventListener("wheel", (event) => {
+    if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+      event.preventDefault();
+      track.scrollLeft += event.deltaY;
+    }
+  }, { passive: false });
+  $("#timelineEnd").addEventListener("click", () => track.scrollTo({ left: track.scrollWidth, behavior: "smooth" }));
+
+  // 右栏事件委托：任何操作先暂停播放，避免自动换镜覆盖正在编辑的镜头。
+  inspectorBody.addEventListener("pointerdown", pausePlayback);
+  inspectorBody.addEventListener("focusin", pausePlayback);
+  inspectorBody.addEventListener("click", (event) => {
+    const action = event.target.closest("[data-action]")?.dataset.action;
+    if (action === "auto-duration") {
+      const node = nodeById(state.selectedId);
+      if (!node) return;
+      recordEdit((project) => { nodeByIdIn(project, node.id).duration = null; }, { coalesceKey: null });
+      toast(`已恢复自动估算：${autoDuration(node).toFixed(1)} 秒。`, "info");
+    }
+  });
+  inspectorBody.addEventListener("input", (event) => {
+    const el = event.target;
+    const node = nodeById(state.selectedId);
+    if (el.matches('[data-cover-field]')) {
+      const field = el.dataset.coverField;
+      recordEdit((project) => {
+        if (field === "kicker") project.cover.kicker = el.value;
+        else project[field] = el.value;
+      }, { light: true, coalesceKey: `cover:${field}` });
+      return;
+    }
+    if (el.matches('[data-field="coverDuration"]')) {
+      const value = Number(el.value);
+      recordEdit((project) => { project.cover.duration = value; }, { light: true, coalesceKey: "cover:duration" });
+      $(".duration-value").textContent = `${value.toFixed(1)} 秒`;
+      return;
+    }
+    if (!node) return;
+    if (el.matches('[data-field="text"]')) {
+      recordEdit((project) => {
+        const target = nodeByIdIn(project, node.id);
+        target.text = el.value;
+        target.edited = true;
+      }, { light: true, coalesceKey: `text:${node.id}` });
+      return;
+    }
+    if (el.matches('[data-field="duration"]')) {
+      const value = Number(el.value);
+      recordEdit((project) => { nodeByIdIn(project, node.id).duration = value; }, { light: true, coalesceKey: `duration:${node.id}` });
+      const control = el.closest(".duration-control");
+      control.querySelector(".duration-value").textContent = `${value.toFixed(1)} 秒`;
+      control.querySelector(".duration-auto")?.removeAttribute("hidden");
+      el.closest(".field-group").querySelector(".duration-mode").textContent = "手动设定";
+    }
+  });
+  inspectorBody.addEventListener("change", (event) => {
+    const el = event.target;
+    const node = nodeById(state.selectedId);
+    if (el.matches('[data-cover-field], [data-field="coverDuration"]')) {
+      renderAll();
+      return;
+    }
+    if (!node) return;
+    if (el.matches('[data-field="text"], [data-field="duration"]')) {
+      renderAll();
+      return;
+    }
+    if (el.matches('[data-field="kind"]')) {
+      const kind = el.value;
+      pausePlayback();
+      recordEdit((project) => {
+        const target = nodeByIdIn(project, node.id);
+        target.kind = kind;
+        if (kind === "narrative") {
+          target.speaker = null;
+          target.speakerId = null;
+          target.expression = "neutral";
+        } else if (!target.speaker) {
+          target.speaker = "年糕";
+          target.speakerId = "niangao";
+        }
+      });
+      toast(kind === "dialogue" ? "已改为对白：增加了说话人名牌，并启用演示立绘焦点。" : "已改为叙事：收起了说话人名牌，用画外字幕呈现。", "info");
+      return;
+    }
+    if (el.matches('[data-field="speaker"]')) {
+      const speaker = el.value;
+      pausePlayback();
+      recordEdit((project) => {
+        const target = nodeByIdIn(project, node.id);
+        target.speaker = speaker;
+        target.speakerId = SPEAKERS[speaker]?.id || null;
+        const knownExpression = EXPRESSIONS.some((e) => e.id === target.expression);
+        if (!knownExpression) target.expression = "neutral";
+      });
+      return;
+    }
+    if (el.matches('[data-field="scene"], [data-field="expression"]')) {
+      const field = el.dataset.field;
+      recordEdit((project) => {
+        const target = nodeByIdIn(project, node.id);
+        target[field] = el.value;
+        if (field === "scene") {
+          const background = BACKGROUNDS.find((b) => b.id === el.value);
+          if (background) target.sceneName = background.label;
+        }
+      });
+      return;
+    }
+    if (el.matches('[data-field="onScreen"]')) {
+      pausePlayback();
+      const checked = el.checked;
+      recordEdit((project) => { nodeByIdIn(project, node.id).onScreen = checked; });
+      if (checked) {
+        const shot = shotForNode(node.id);
+        if (shot) {
+          selectShot(shot);
+          toast(node.kind === "aside" ? "这篇手记已放到片尾，以信纸样式上屏。" : "这一段已重新进入成片。", "success");
+        }
+      } else {
+        toast("这一段已从成片略过；仍可在时间线的场外卡片里点回来。", "info");
+      }
+    }
+  });
+  inspectorBody.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && event.target.matches("textarea")) {
+      event.target.blur();
+    }
+  });
+
+  $("#exportButton").addEventListener("click", openExportModal);
+  $("#exportClose").addEventListener("click", closeExportModal);
+  $("#exportCancel").addEventListener("click", closeExportModal);
+  $("#exportAgain").addEventListener("click", closeExportModal);
+  $("#exportRetryCancel").addEventListener("click", closeExportModal);
+  $("#exportStart").addEventListener("click", startExport);
+  $("#exportRetry").addEventListener("click", () => {
+    state.exportBusy = false;
+    startExport();
+  });
+  $("#exportModal").addEventListener("pointerdown", (event) => {
+    if (event.target === $("#exportModal")) closeExportModal();
+  });
+  window.addEventListener("beforeunload", () => {
+    if (!state.exportBusy) saveLocalNow();
+  });
+  window.addEventListener("keydown", (event) => {
+    if (!$("#exportModal").hidden) {
+      if (event.key === "Escape") closeExportModal();
+      return;
+    }
+    const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
+    const mod = event.ctrlKey || event.metaKey;
+    if (mod && event.key.toLowerCase() === "z") {
+      if (typing) return;
+      event.preventDefault();
+      if (event.shiftKey) redo();
+      else undo();
+      return;
+    }
+    if (mod && event.key.toLowerCase() === "y") {
+      if (typing) return;
+      event.preventDefault();
+      redo();
+      return;
+    }
+    if (typing) return;
+    if (event.code === "Space") {
+      event.preventDefault();
+      togglePlayback();
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      stepShot(-1);
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      stepShot(1);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      goToStart();
+    }
+  });
+}
+
+function nodeByIdIn(project, id) {
+  return project.nodes.find((n) => n.id === id);
+}
+
+function init() {
+  bindEvents();
+  let restored = false;
+  let project = loadSaved();
+  if (project) {
+    restored = true;
+  } else {
+    project = parseSource(DEMO_TEXT, { style: "novel" });
+  }
+  state.project = normalizeProject(project);
+  state.timeline = deriveTimeline(state.project);
+  state.selectedId = preferredNodeId(state.project);
+  const shot = state.selectedId ? shotForNode(state.selectedId) : state.timeline.shots[0];
+  state.time = shot ? revealTimeForShot(shot) : 1.3;
+  state.currentShotId = shotAt(state.timeline, state.time).id;
+  sourceInput.value = state.project.source?.text || DEMO_TEXT;
+  updateSourceCount();
+  renderAll();
+  if (restored) {
+    $("#saveStatus").textContent = "已恢复上次保存在这台电脑的浏览器项目";
+  }
+}
+
+init();

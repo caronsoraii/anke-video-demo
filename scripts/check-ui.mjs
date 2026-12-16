@@ -1,0 +1,128 @@
+// 低成本回归：真实浏览器走关键交互；加 --export 再通过界面导出短片并清理自检产物。
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+import { createDemoServer } from "../src/server.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const withExport = process.argv.includes("--export");
+const chrome = [process.env.CHROME_PATH, "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find((p) => p && fs.existsSync(p));
+if (!chrome) throw new Error("找不到用于界面回归的 Chrome 或 Edge");
+const exportsDir = path.join(root, "exports");
+const jobsDir = path.join(exportsDir, "jobs");
+const sweep = (dir) => new Set(fs.existsSync(dir) ? fs.readdirSync(dir) : []);
+const oldExports = sweep(exportsDir);
+const oldJobs = sweep(jobsDir);
+const server = createDemoServer({ root });
+await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+const origin = `http://127.0.0.1:${server.address().port}`;
+const browser = await chromium.launch({ headless: true, executablePath: chrome, args: ["--hide-scrollbars"] });
+const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+const page = await context.newPage();
+const errors = [];
+page.on("pageerror", (error) => errors.push(error.message));
+page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+page.on("dialog", (dialog) => dialog.accept());
+
+let passed = 0;
+async function ok(name, condition) {
+  if (!(await condition)) throw new Error(`断言失败：${name}`);
+  passed += 1;
+  console.log(`通过 · ${name}`);
+}
+const hashCanvas = async () => crypto.createHash("sha256").update(await page.evaluate(() => document.querySelector("#previewCanvas").toDataURL())).digest("hex").slice(0, 16);
+const totalSeconds = async () => Number(await page.locator("#scrubber").getAttribute("max"));
+
+try {
+  await page.goto(origin + "/", { waitUntil: "networkidle" });
+  await page.waitForTimeout(500);
+  await ok("演示默认定位选项骰命中帧", (await page.locator(".shot-card.is-active").innerText()).includes("去还亮着灯的售票处"));
+  await ok("右栏原文骰值只读为 1d10 = 2", (await page.locator(".lock-formula").innerText()).replace(/\s+/g, " ").includes("1d10 = 2"));
+  await page.locator('.evidence-card[data-node-id="line-008"]').click();
+  await page.waitForTimeout(200);
+  await ok("证据卡切到数值检定并锁定成功结论", (await page.locator(".lock-result-line").innerText()).includes("检定成功 · 72 高于 60"));
+
+  await page.locator('.shot-card[data-shot-id="line-001"]').click();
+  await page.waitForTimeout(180);
+  const beforeEdit = await hashCanvas();
+  const original = await page.locator("#fieldText").inputValue();
+  await page.locator("#fieldText").fill("雾港的雨，总在最后一班渡轮离港后才落下来。");
+  await page.waitForTimeout(420);
+  await ok("改字幕即时重绘画布", (await hashCanvas()) !== beforeEdit);
+  const saved = JSON.parse(await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1")));
+  await ok("展示字幕自动保存且原文证据不变", saved.nodes[0].text.includes("最后一班渡轮") && saved.nodes[0].raw.includes("总在末班船"));
+  await page.click("#undoButton");
+  await page.waitForTimeout(260);
+  await ok("撤销恢复字幕与原画面", (await page.locator("#fieldText").inputValue()) === original && (await hashCanvas()) === beforeEdit);
+
+  const novel = await hashCanvas();
+  await page.locator('.style-switch button[data-style="collage"]').click();
+  await page.waitForTimeout(260);
+  await ok("切换漫画拼贴改变实际画面且不重掷数据", (await hashCanvas()) !== novel && await page.locator('.style-switch button[data-style="collage"]').evaluate((el) => el.classList.contains("is-active")));
+  const beforeAside = await totalSeconds();
+  await page.locator(".shot-card.is-offscreen").click();
+  await page.waitForTimeout(150);
+  await page.locator(".switch-row").click();
+  await page.waitForTimeout(300);
+  await ok("场外手记可上屏并只增加自身片长", (await totalSeconds()) > beforeAside + 4 && (await page.locator(".shot-card.is-offscreen").count()) === 0);
+  await page.locator(".switch-row").click();
+  await page.waitForTimeout(220);
+  await page.click("#restartButton");
+  await page.waitForTimeout(120);
+  await page.click("#playButton");
+  await page.waitForTimeout(650);
+  await ok("从片头播放时时间码实际前进", (await page.locator("#timeNow").innerText()) !== "00:01.1" && await page.locator("#playButton").evaluate((el) => el.classList.contains("is-playing")));
+  await page.click("#playButton");
+
+  if (withExport) {
+    const text = "# 导出自检\n\n年糕的直觉【1d100：42+18=60】（达到60就算成功）";
+    await page.locator("#sourceInput").fill(text);
+    await page.click("#parseButton");
+    await page.waitForTimeout(500);
+    await ok("重新拆解进入短检定项目", (await page.title()).includes("导出自检"));
+    await page.click("#exportButton");
+    await page.waitForSelector("#exportModal:not([hidden])");
+    await page.locator("#exportWidth").selectOption("1280");
+    await page.click("#exportStart");
+    await page.waitForSelector("#exportDone:not([hidden])", { timeout: 150000 });
+    const info = await page.locator("#exportVideo").evaluate((video) => new Promise((resolve, reject) => {
+      const done = () => resolve({ width: video.videoWidth, height: video.videoHeight, duration: video.duration, ready: video.readyState });
+      video.addEventListener("loadedmetadata", done, { once: true });
+      video.addEventListener("error", () => reject(new Error("成片预览加载失败")), { once: true });
+      if (video.readyState >= 1) done();
+      else video.load();
+    }));
+    const href = await page.locator("#exportDownload").getAttribute("href");
+    const response = await fetch(origin + href);
+    await ok("界面真实导出1280×720短片并可回放下载", info.width === 1280 && info.height === 720 && info.ready >= 1 && Math.abs(info.duration - 11.6) < 0.4 && response.ok && response.headers.get("content-type").includes("video/mp4"));
+    await page.click("#exportAgain");
+  }
+  const [download] = await Promise.all([page.waitForEvent("download"), page.click("#saveButton")]);
+  const savedProject = JSON.parse(fs.readFileSync(await download.path(), "utf8"));
+  savedProject.nodes[0].text = "打开项目自检：字幕已改";
+  await page.locator("#projectInput").setInputFiles({
+    name: "自检项目.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(savedProject), "utf8")
+  });
+  await page.waitForTimeout(500);
+  await page.locator('.shot-card[data-shot-id="line-001"]').click();
+  await page.waitForTimeout(200);
+  await ok("打开项目 JSON 能还原节点与字幕",
+    (await page.locator("#fieldText").inputValue()) === "打开项目自检：字幕已改" &&
+    (await page.locator("#sourceInput").inputValue()).includes("雾港的雨"));
+  const reopened = JSON.parse(await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1")));
+  await ok("打开后的项目与上传的 JSON 逐字段相同（节点、骰值、皮肤、时长都还原）",
+    JSON.stringify(reopened) === JSON.stringify(savedProject));
+  await ok("整个回归期间页面无脚本错误", errors.length === 0);
+  console.log(`界面回归完成：${passed} 项通过${withExport ? "（含真实短导出）" : ""}。`);
+} finally {
+  await browser.close().catch(() => {});
+  await new Promise((resolve) => { server.closeAllConnections?.(); server.close(resolve); });
+  for (const name of sweep(exportsDir)) {
+    if (!oldExports.has(name) && name !== "jobs" && fs.statSync(path.join(exportsDir, name)).isFile()) fs.rmSync(path.join(exportsDir, name), { force: true });
+  }
+  for (const name of sweep(jobsDir)) if (!oldJobs.has(name)) fs.rmSync(path.join(jobsDir, name), { force: true });
+}

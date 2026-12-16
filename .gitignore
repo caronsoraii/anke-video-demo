@@ -1,0 +1,8 @@
+# 依赖与运行产物
+node_modules/
+exports/jobs/
+*.log
+
+# 系统杂项
+Thumbs.db
+.DS_Store

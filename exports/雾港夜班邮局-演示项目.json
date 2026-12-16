@@ -1,0 +1,371 @@
+{
+  "schema": "dice-reel.project/0.1",
+  "title": "雾港夜班邮局",
+  "subtitle": "一封写给明天的信",
+  "cover": {
+    "kicker": "潮声小路 · 安科试作",
+    "duration": 3.4,
+    "seal": "原文保真重演"
+  },
+  "source": {
+    "text": "# 雾港夜班邮局\n\n【场景：十三号码头 · 雨夜】\n雾港的雨，总在末班船离岸以后才肯落下。\n十三号码头的旧邮局，只在这样的夜里营业。\n\n【场景：旧邮局 · 柜台】\n年糕：今日收信一封……咦，收件地址怎么是空的？\n年糕：收件人写着「给明天的自己」。这可难办了，明天还没到呢。\n小灯：守则第三条：没有地址的信，要交给今晚最先遇见明天的人。\n年糕：那我该往哪边去找呢？【1d10：2】\n1 去灯塔问守夜人\n2 去还亮着灯的售票处\n3 跟着流浪的雾走\n4 敲开面包房的窗\n5 把信交给漂流瓶\n6 等一只路过的海鸥\n7 去阁楼翻旧航线图\n8 给邮筒唱一首歌\n9 留在原地等到天亮\n10 大成功／大失败\n\n【场景：十三号码头 · 雨中】\n还亮着灯的售票处，就在码头尽头。\n年糕的夜视【1d100：57+15=72】（高于60就能看清售票处里的动静）\n\n【场景：渡轮售票处 · 窗边】\n窗里真的有人——一只戴水手帽的小纸船，正把灯光当作海浪练习敬礼。\n小灯：看来，它一直在等一封写给明天的信。\n年糕：那就替明天收好。等天亮，再亲手交给她。\n\n【场景：雾港 · 雨后清晨】\n雾港的雨停了。第一班渡轮的汽笛，替明天按响了门铃。\n\n作者碎碎念：本来想让年糕去灯塔的。骰子选了售票处，看来它比我更懂雾港。",
+    "format": "plain-text",
+    "title": "雾港夜班邮局",
+    "characters": 541,
+    "paragraphs": 13
+  },
+  "theme": {
+    "style": "novel"
+  },
+  "export": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30
+  },
+  "nodes": [
+    {
+      "id": "line-001",
+      "kind": "narrative",
+      "line": 4,
+      "raw": "雾港的雨，总在末班船离岸以后才肯落下。",
+      "sourceStart": 26,
+      "sourceEnd": 45,
+      "scene": "rainPier",
+      "sceneName": "十三号码头 · 雨夜",
+      "speaker": null,
+      "speakerId": null,
+      "text": "雾港的雨，总在末班船离岸以后才肯落下。",
+      "expression": "neutral",
+      "onScreen": true,
+      "duration": null,
+      "edited": false,
+      "roll": null
+    },
+    {
+      "id": "line-002",
+      "kind": "narrative",
+      "line": 5,
+      "raw": "十三号码头的旧邮局，只在这样的夜里营业。",
+      "sourceStart": 46,
+      "sourceEnd": 66,
+      "scene": "rainPier",
+      "sceneName": "十三号码头 · 雨夜",
+      "speaker": null,
+      "speakerId": null,
+      "text": "十三号码头的旧邮局，只在这样的夜里营业。",
+      "expression": "neutral",
+      "onScreen": true,
+      "duration": null,
+      "edited": false,
+      "roll": null
+    },
+    {
+      "id": "line-003",
+      "kind": "dialogue",
+      "line": 8,
+      "raw": "年糕：今日收信一封……咦，收件地址怎么是空的？",
+      "sourceStart": 82,
+      "sourceEnd": 105,
+      "scene": "postOffice",
+      "sceneName": "旧邮局 · 柜台",
+      "speaker": "年糕",
+      "speakerId": "niangao",
+      "text": "今日收信一封……咦，收件地址怎么是空的？",
+      "expression": "surprised",
+      "onScreen": true,
+      "duration": null,
+      "edited": false,
+      "roll": null
+    },
+    {
+      "id": "line-004",
+      "kind": "dialogue",
+      "line": 9,
+      "raw": "年糕：收件人写着「给明天的自己」。这可难办了，明天还没到呢。",
+      "sourceStart": 106,
+      "sourceEnd": 136,
+      "scene": "postOffice",
+      "sceneName": "旧邮局 · 柜台",
+      "speaker": "年糕",
+      "speakerId": "niangao",
+      "text": "收件人写着「给明天的自己」。这可难办了，明天还没到呢。",
+      "expression": "surprised",
+      "onScreen": true,
+      "duration": null,
+      "edited": false,
+      "roll": null
+    },
+    {
+      "id": "line-005",
+      "kind": "dialogue",
+      "line": 10,
+      "raw": "小灯：守则第三条：没有地址的信，要交给今晚最先遇见明天的人。",
+      "sourceStart": 137,
+      "sourceEnd": 167,
+      "scene": "postOffice",
+      "sceneName": "旧邮局 · 柜台",
+      "speaker": "小灯",
+      "speakerId": "xiaodeng",
+      "text": "守则第三条：没有地址的信，要交给今晚最先遇见明天的人。",
+      "expression": "happy",
+      "onScreen": true,
+      "duration": null,
+      "edited": false,
+      "roll": null
+    },
+    {
+      "id": "line-006",
+      "kind": "choiceRoll",
+      "line": 21,
+      "raw": "年糕：那我该往哪边去找呢？【1d10：2】\n1 去灯塔问守夜人\n2 去还亮着灯的售票处\n3 跟着流浪的雾走\n4 敲开面包房的窗\n5 把信交给漂流瓶\n6 等一只路过的海鸥\n7 去阁楼翻旧航线图\n8 给邮筒唱一首歌\n9 留在原地等到天亮\n10 大成功／大失败",
+      "sourceStart": 168,
+      "sourceEnd": 295,
+      "scene": "postOffice",
+      "sceneName": "旧邮局 · 柜台",
+      "speaker": "年糕",
+      "speakerId": "niangao",
+      "text": "那我该往哪边去找呢？",
+      "expression": "focused",
+      "onScreen": true,
+      "duration": null,
+      "edited": false,
+      "roll": {
+        "notation": "1d10",
+        "count": 1,
+        "sides": 10,
+        "rawRhs": "2",
+        "rawValue": 2,
+        "modifier": 0,
+        "modifierExpression": "",
+        "total": 2,
+        "status": "locked",
+        "options": [
+          {
+            "from": 1,
+            "to": 1,
+            "label": "去灯塔问守夜人",
+            "raw": "1 去灯塔问守夜人"
+          },
+          {
+            "from": 2,
+            "to": 2,
+            "label": "去还亮着灯的售票处",
+            "raw": "2 去还亮着灯的售票处"
+          },
+          {
+            "from": 3,
+            "to": 3,
+            "label": "跟着流浪的雾走",
+            "raw": "3 跟着流浪的雾走"
+          },
+          {
+            "from": 4,
+            "to": 4,
+            "label": "敲开面包房的窗",
+            "raw": "4 敲开面包房的窗"
+          },
+          {
+            "from": 5,
+            "to": 5,
+            "label": "把信交给漂流瓶",
+            "raw": "5 把信交给漂流瓶"
+          },
+          {
+            "from": 6,
+            "to": 6,
+            "label": "等一只路过的海鸥",
+            "raw": "6 等一只路过的海鸥"
+          },
+          {
+            "from": 7,
+            "to": 7,
+            "label": "去阁楼翻旧航线图",
+            "raw": "7 去阁楼翻旧航线图"
+          },
+          {
+            "from": 8,
+            "to": 8,
+            "label": "给邮筒唱一首歌",
+            "raw": "8 给邮筒唱一首歌"
+          },
+          {
+            "from": 9,
+            "to": 9,
+            "label": "留在原地等到天亮",
+            "raw": "9 留在原地等到天亮"
+          },
+          {
+            "from": 10,
+            "to": 10,
+            "label": "大成功／大失败",
+            "raw": "10 大成功／大失败"
+          }
+        ],
+        "chosen": {
+          "from": 2,
+          "to": 2,
+          "label": "去还亮着灯的售票处",
+          "raw": "2 去还亮着灯的售票处"
+        }
+      },
+      "rollTitle": "年糕：那我该往哪边去找呢？"
+    },
+    {
+      "id": "line-007",
+      "kind": "narrative",
+      "line": 24,
+      "raw": "还亮着灯的售票处，就在码头尽头。",
+      "sourceStart": 313,
+      "sourceEnd": 329,
+      "scene": "rainPier",
+      "sceneName": "十三号码头 · 雨中",
+      "speaker": null,
+      "speakerId": null,
+      "text": "还亮着灯的售票处，就在码头尽头。",
+      "expression": "neutral",
+      "onScreen": true,
+      "duration": null,
+      "edited": false,
+      "roll": null
+    },
+    {
+      "id": "line-008",
+      "kind": "checkRoll",
+      "line": 25,
+      "raw": "年糕的夜视【1d100：57+15=72】（高于60就能看清售票处里的动静）",
+      "sourceStart": 330,
+      "sourceEnd": 368,
+      "scene": "rainPier",
+      "sceneName": "十三号码头 · 雨中",
+      "speaker": null,
+      "speakerId": null,
+      "text": "年糕的夜视",
+      "expression": "focused",
+      "onScreen": true,
+      "duration": null,
+      "edited": false,
+      "roll": {
+        "notation": "1d100",
+        "count": 1,
+        "sides": 100,
+        "rawRhs": "57+15=72",
+        "rawValue": 57,
+        "modifier": 15,
+        "modifierExpression": "+15",
+        "total": 72,
+        "status": "locked",
+        "check": {
+          "op": "gt",
+          "phrase": "高于",
+          "threshold": 60,
+          "sourcePhrase": "高于60",
+          "passed": true,
+          "hint": "高于60就能看清售票处里的动静"
+        }
+      },
+      "rollTitle": "年糕的夜视"
+    },
+    {
+      "id": "line-009",
+      "kind": "narrative",
+      "line": 28,
+      "raw": "窗里真的有人——一只戴水手帽的小纸船，正把灯光当作海浪练习敬礼。",
+      "sourceStart": 386,
+      "sourceEnd": 418,
+      "scene": "ticketWindow",
+      "sceneName": "渡轮售票处 · 窗边",
+      "speaker": null,
+      "speakerId": null,
+      "text": "窗里真的有人——一只戴水手帽的小纸船，正把灯光当作海浪练习敬礼。",
+      "expression": "neutral",
+      "onScreen": true,
+      "duration": null,
+      "edited": false,
+      "roll": null
+    },
+    {
+      "id": "line-010",
+      "kind": "dialogue",
+      "line": 29,
+      "raw": "小灯：看来，它一直在等一封写给明天的信。",
+      "sourceStart": 419,
+      "sourceEnd": 439,
+      "scene": "ticketWindow",
+      "sceneName": "渡轮售票处 · 窗边",
+      "speaker": "小灯",
+      "speakerId": "xiaodeng",
+      "text": "看来，它一直在等一封写给明天的信。",
+      "expression": "happy",
+      "onScreen": true,
+      "duration": null,
+      "edited": false,
+      "roll": null
+    },
+    {
+      "id": "line-011",
+      "kind": "dialogue",
+      "line": 30,
+      "raw": "年糕：那就替明天收好。等天亮，再亲手交给她。",
+      "sourceStart": 440,
+      "sourceEnd": 462,
+      "scene": "ticketWindow",
+      "sceneName": "渡轮售票处 · 窗边",
+      "speaker": "年糕",
+      "speakerId": "niangao",
+      "text": "那就替明天收好。等天亮，再亲手交给她。",
+      "expression": "happy",
+      "onScreen": true,
+      "duration": null,
+      "edited": false,
+      "roll": null
+    },
+    {
+      "id": "line-012",
+      "kind": "narrative",
+      "line": 33,
+      "raw": "雾港的雨停了。第一班渡轮的汽笛，替明天按响了门铃。",
+      "sourceStart": 479,
+      "sourceEnd": 504,
+      "scene": "dawnHarbor",
+      "sceneName": "雾港 · 雨后清晨",
+      "speaker": null,
+      "speakerId": null,
+      "text": "雾港的雨停了。第一班渡轮的汽笛，替明天按响了门铃。",
+      "expression": "neutral",
+      "onScreen": true,
+      "duration": null,
+      "edited": false,
+      "roll": null
+    },
+    {
+      "id": "line-013",
+      "kind": "aside",
+      "line": 35,
+      "raw": "作者碎碎念：本来想让年糕去灯塔的。骰子选了售票处，看来它比我更懂雾港。",
+      "sourceStart": 506,
+      "sourceEnd": 541,
+      "scene": "dawnHarbor",
+      "sceneName": "雾港 · 雨后清晨",
+      "speaker": null,
+      "speakerId": null,
+      "text": "本来想让年糕去灯塔的。骰子选了售票处，看来它比我更懂雾港。",
+      "expression": "neutral",
+      "onScreen": false,
+      "duration": null,
+      "edited": false,
+      "roll": null,
+      "noteLabel": "作者碎碎念"
+    }
+  ],
+  "warnings": [],
+  "meta": {
+    "rollCount": 2,
+    "scene": "十三号码头 · 雨夜",
+    "backgrounds": [
+      "rainPier",
+      "postOffice",
+      "ticketWindow",
+      "dawnHarbor"
+    ]
+  }
+}

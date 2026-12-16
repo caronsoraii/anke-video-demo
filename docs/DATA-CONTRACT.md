@@ -1,0 +1,143 @@
+# 骰幕数据契约 · `dice-reel.project/0.1`
+
+这是 M0 演示的版本化项目格式。它只描述**已经存在的安科原文怎样被拆解、怎样被呈现**，不负责生成剧情或随机数。预览与导出都只读同一份项目对象。
+
+> 只有要改解析、字段或保真规则时才需要读这份契约；接手流程与省 token 约定先看 [HANDOFF](HANDOFF.md)。
+
+## 1. 两个平面
+
+| 平面 | 字段 | 谁可以改 | 用途 |
+|---|---|---|---|
+| 原文证据 | `raw`、`sourceStart`、`sourceEnd`、`roll.rawValue`、`roll.total`、`roll.options`、`roll.chosen` | 只有重新拆解原文才整体更新；编辑器没有重掷或改数入口 | 回查“这是原文哪几个字”“原记录的骰值是多少” |
+| 展示分镜 | `kind`（非骰点段）、`text`、`speaker`、`expression`、`scene`、`duration`、`onScreen`、`theme.style` | 人工可改；可撤销、重做、自动保存 | 决定画什么、怎么说、停多久、用哪套皮肤 |
+
+`source.text.slice(node.sourceStart, node.sourceEnd) === node.raw` 是核心不变量。原文输入只把 `CRLF` 归一成 `LF`，之后所有位置以此为准。
+
+## 2. 项目顶层
+
+```json
+{
+  "schema": "dice-reel.project/0.1",
+  "title": "雾港夜班邮局",
+  "subtitle": "一封写给明天的信",
+  "cover": { "kicker": "潮声小路 · 安科试作", "duration": 3.4, "seal": "原文保真重演" },
+  "source": { "text": "……归一化后的完整原文……", "format": "plain-text", "title": "雾港夜班邮局", "characters": 541, "paragraphs": 13 },
+  "theme": { "style": "novel" },
+  "export": { "width": 1920, "height": 1080, "fps": 30 },
+  "nodes": [],
+  "warnings": [],
+  "meta": { "rollCount": 2, "scene": "十三号码头 · 雨夜", "backgrounds": ["rainPier", "postOffice", "ticketWindow", "dawnHarbor"] }
+}
+```
+
+- `theme.style`：`novel` 视觉小说或 `collage` 漫画拼贴。它只影响画面函数的选择，不改变节点、骰值或时间线总长。
+- `export`：界面把 1920×1080 或 1280×720 写回项目；服务端导出脚本也强制只接受这两种 16:9 画幅。
+- `warnings`：`{ code: "REVIEW", nodeId, line, message }`。有疑问的记录保留原值并进入待人工核对，不自动修正。
+- `meta`：解析时生成的摘要提示（骰点数量、首个场景、内置背景 ID）；渲染器不依赖它当证据，以 `nodes/roll` 为准。
+
+## 3. 节点
+
+节点按原文顺序排列，`id` 在项目内稳定（`line-001`…）。`kind` 决定它在画面里的表演类型。
+
+| `kind` | 含义 | 演示版能否人工调整 |
+|---|---|---|
+| `narrative` | 叙事、旁白、画外字幕 | 文案、时长、背景、进入成片开关 |
+| `dialogue` | 对白；有说话人名牌与演示立绘 | 文案、呈现为对白/叙事、说话人、表情、背景、时长、进入成片开关 |
+| `choiceRoll` | 选项骰；题面、候选集合、记录值决定命中项 | 背景、时长；骰值与命中项只读且镜头固定保留 |
+| `checkRoll` | 数值骰带阈值说明，例：`1d100：57+15=72（高于60…）` | 背景、表情、时长；骰值、加值、总值、阈值关系只读且固定保留 |
+| `valueRoll` | 数值骰，没有阈值说明 | 同上，仅展示记录值 |
+| `aside` | 作者手记、场外碎碎念；默认不参与骰点识别 | 文案、时长、是否上屏；默认 `onScreen: false` |
+
+常用字段：
+
+```json
+{
+  "id": "line-008",
+  "kind": "checkRoll",
+  "line": 25,
+  "raw": "年糕的夜视【1d100：57+15=72】（高于60就能看清售票处里的动静）",
+  "sourceStart": 330,
+  "sourceEnd": 368,
+  "scene": "rainPier",
+  "sceneName": "十三号码头 · 雨夜",
+  "speaker": null,
+  "speakerId": null,
+  "text": "年糕的夜视",
+  "expression": "focused",
+  "onScreen": true,
+  "duration": null,
+  "edited": false,
+  "roll": {}
+}
+```
+
+- `text` 是可上屏文案，剥离了骰式、括号阈值或“年糕：”前缀；`raw` 永远保留原行。
+- `edited` 只表示该段字幕被人工校对过，界面会明确提示；它不会改 `raw`。本演示不自动改写原文。
+- `duration: null` 表示按文本长度/表演类型自动估算；设置正数即手动覆盖。片头时长单独在 `cover.duration`。
+- `sceneName` 是可读场景签。切换“画面场景”时，会把签改成所选内置背景的名称，原文 `raw` 不变。
+- `speakerId` 为 `niangao` 或 `xiaodeng` 时才绑定演示立绘；其它说话人保留名牌，不伪造立绘素材。M0 的默认角色是原创橘猫邮差年糕和纸灯小灯。
+- 骰点镜头不提供 `onScreen` 开关；界面把其进入成片视为固定。手记、普通叙事、对白可以通过开关从时间线暂时略过，仍保留在项目里。
+
+## 4. `roll`：只读证据的结构
+
+下面把选项骰与数值检定的 `roll` 字段合在一个示例里方便说明；实际每条 `roll` 根据类型只带 `options/chosen` 或 `check`。
+
+```json
+{
+  "notation": "1d100",
+  "count": 1,
+  "sides": 100,
+  "rawRhs": "57+15=72",
+  "rawValue": 57,
+  "modifier": 15,
+  "modifierExpression": "+15",
+  "total": 72,
+  "status": "locked",
+  "options": [],
+  "chosen": null,
+  "check": {
+    "op": "gt",
+    "phrase": "高于",
+    "threshold": 60,
+    "sourcePhrase": "高于60",
+    "hint": "高于60就能看清售票处里的动静",
+    "passed": true
+  }
+}
+```
+
+- `notation` 是骰式本身；`rawRhs` 是括号里的原写法；`rawValue` 是字面骰面，`modifier` 是后续加减项的代数和，`total` 是原文写出的总值。例：`57+15=72` 解析为 57、15、72；纯 `76` 解析为 76、0、76。
+- `status: "locked"` 表示通过了范围、算术、候选区间检查。任何问题进入 `"warning"`，字段保留解析到的数字或 `null`，不补值。例：缺骰值 → `rawValue: null, total: null`；`1d6：9` → 保留 9 并标越界；`40+20=61` → 保留记录值并把矛盾写出。
+- `check.op` 只认文本里的关系：`gt` 高于/大于、`gte` 不低于/达到、`lt` 低于/小于、`lte` 不超过/不高于。`passed` 由 `total` 与阈值计算，等值边界按原文关系严格区分；没有阈值时 `check` 为 `null`，不擅自判断成功/失败。
+- 选项骰的 `options`：`{ from, to, label, raw }` 的源顺序数组。单项候选 `from === to`；分组写成 `5–8` 时保留同一组。`chosen` 指向包含 `rawValue` 的那一项，重复文案也按数值区间/序号选，不按文案或作者期望挑。找不到则为 `null` 并标待核对。
+- 渲染器不会调用 `Math.random()` 或任何故事随机源。滚动过程中的中间数字只是确定性的视觉装饰；到固定时刻必须落回 `rawValue`，总值必须落回 `total`。
+
+## 5. 时间线与渲染
+
+`src/core/timeline.mjs` 的 `deriveTimeline(project)` **派生**时间线，不写回项目：
+
+```
+片头(titleCard, cover.duration)
+→ 对每个 onScreen !== false 的 node：{ id, nodeId, kind, start, duration, end }
+→ total
+```
+
+`src/web/renderer.js` 的 `drawFrame(canvas, project, time)` 是唯一画面入口；预览和导出均调用它，所以改一条字段、换皮肤、拖动时间线、导出的帧一致。动画的随机感来自时钟与固定种子函数 `seeded(i)`，它只布置雨线/光斑/滚动装饰，不写任何故事数字。
+
+## 6. 演示版文法与不支持项
+
+支持：
+
+- 段落标题：`# 片名`；场景签：`【场景：旧邮局 · 柜台】` 或 `## 场景`。
+- 说话人：`名字：内容` / `名字:内容`，名字 1–10 个中文/字母；`旁白：`、`画外音：` 会被归到叙事。
+- 骰式：`【1d10：2】`、`[D10=6]`、`【1d100:57+15=72】`、`【d100=70-5=65】` 等单颗骰。括号、冒号、等号全半角均可，加减值可有可无。
+- 候选行：紧接在骰点行后的连续编号行，如 `1 …`、`4-6 一组文字`、`5–8. 另一组`。至少两行且数字区间覆盖到记录值才命中；否则待核对。
+- 阈值提示：记在骰式后紧随的括号里，如 `（高于60就能…）`、`(不低于70…)`、`低于60` 等。
+- 作者手记：`作者碎碎念：`、`作者手记：`、`作者的话：`、`场外手记：`、`PS：` 开头。默认场外，可人工决定是否作为信纸上屏。
+
+M0 明确不做/不保证：
+
+- 不识别“纯粹提到骰子”的规则文字为已发生骰点；但若规则文字里直接出现无值的 `【1d100】`，保守进入待核对，而不是假装没看见。
+- 多骰合计只按原记录展示并标待核对；不拆每一颗骰。多骰同列、批量好感骰、嵌套补骰链、点数对抗、真正战斗回合、人物卡/规则卡版式都不在 M0。
+- 不做语义模型分类、不调用图像/语音模型、不抓取论坛。未提供图片/音乐：四幅场景和两位角色是本项目用 Canvas 路径画的原创演示资产；默认成片是静音画面。
+- 这不是完整制作器的验收；它是按批准范围先做出的一条可实际运行、可修改、可回放的 M0 味觉样片。

@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="骰幕：把已有安科原文保留原骰点，排成可修改、可预览、可导出的动态分镜。M0 交互演示。" />
+    <title>骰幕 · 安科视频工坊</title>
+    <link rel="stylesheet" href="/src/web/styles.css" />
+  </head>
+  <body>
+    <div class="ambient ambient-a" aria-hidden="true"></div>
+    <div class="ambient ambient-b" aria-hidden="true"></div>
+
+    <header class="topbar">
+      <div class="brand" aria-label="骰幕 · 安科视频工坊">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 48 48" fill="none">
+            <path d="M24 4 41 13.5v19L24 43 7 33.5v-19L24 4Z" fill="#f6ead3" stroke="#f6ead3" stroke-width="2"/>
+            <path d="M24 8 37.5 15.8 24 23.5 10.5 15.8 24 8Z" fill="#ff6c5c"/>
+            <path d="m24 23.5 13.5-7.7v14.4L24 39 10.5 30.2V15.8L24 23.5Z" fill="#142c3a"/>
+            <circle cx="24" cy="30.2" r="3.6" fill="#ffd08a"/>
+            <path d="M24 23.5v6.7M10.5 15.8 24 23.5l13.5-7.7" stroke="#f6ead3" stroke-width="1.4" stroke-linejoin="round" opacity=".76"/>
+          </svg>
+        </span>
+        <span class="brand-word">骰幕<span class="brand-dot">.</span></span>
+        <span class="brand-sub">安科视频工坊</span>
+        <span class="edition-pill">试映版</span>
+      </div>
+
+      <div class="project-head">
+        <span class="project-eyebrow">当前项目</span>
+        <span class="project-name"><i></i><span id="headerTitle">雾港夜班邮局</span></span>
+      </div>
+
+      <div class="top-actions">
+        <span class="lock-status" title="骰点值由原文记录，重演不改写"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.5" r="1.3" fill="currentColor" stroke="none"/></svg>原文锁定</span>
+        <span class="top-separator"></span>
+        <button class="icon-button" id="undoButton" type="button" title="撤销修改（Ctrl+Z）" aria-label="撤销修改" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h9a7 7 0 0 1 7 7v3"/></svg>
+        </button>
+        <button class="icon-button" id="redoButton" type="button" title="重做修改（Ctrl+Shift+Z）" aria-label="重做修改" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9h-9a7 7 0 0 0-7 7v3"/></svg>
+        </button>
+        <button class="button-ghost" id="saveButton" type="button" title="保存可继续编辑的项目 JSON">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M5 3h12l3 3v15H4V4l1-1Z"/><path d="M8 3v6h8V3M8 21v-7h8v7"/></svg>保存项目
+        </button>
+        <button class="button-ghost" id="openButton" type="button" title="打开已保存的项目 JSON">打开项目</button>
+        <button class="button-primary" id="exportButton" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5"/><path d="M4 17v3h16v-3"/></svg>导出成片
+        </button>
+      </div>
+    </header>
+
+    <div class="journey" aria-label="制作流程">
+      <div class="journey-steps">
+        <span class="journey-item is-done"><b>1</b>放入原文<span class="tick">✓</span></span>
+        <i></i>
+        <span class="journey-item is-done"><b>2</b>核对证据<span class="tick">✓</span></span>
+        <i></i>
+        <span class="journey-item is-current"><b>3</b>调整分镜</span>
+        <i></i>
+        <span class="journey-item"><b>4</b>预演与导出</span>
+      </div>
+      <span class="journey-note"><span class="pulse-dot"></span>演示范围：保真解析 · 选项骰 · 数值检定 · 可修改分镜</span>
+    </div>
+
+    <main class="studio">
+      <aside class="panel source-panel" aria-label="原文与证据">
+        <div class="panel-heading">
+          <span class="step-mark">01</span>
+          <div>
+            <h1>原文与证据</h1>
+            <p>先看原文，再让程序拆解</p>
+          </div>
+          <span class="mini-tag">本地编辑</span>
+        </div>
+
+        <div class="source-editor-wrap">
+          <div class="editor-topline"><span>原文草稿</span><span id="sourceCount">0 字符</span></div>
+          <textarea id="sourceInput" spellcheck="false" aria-label="输入已有安科原文" placeholder="把已有安科原文粘贴在这里。程序只会拆解其中的记录，不会替你掷骰。"></textarea>
+        </div>
+
+        <div class="source-actions">
+          <button class="button-split" id="parseButton" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.7 5.7l2.1 2.1m8.4 8.4 2.1 2.1m0-12.6-2.1 2.1m-8.4 8.4-2.1 2.1"/><rect x="8.2" y="8.2" width="7.6" height="7.6" rx="1.8"/></svg>拆解为分镜
+          </button>
+          <button class="button-small" id="importButton" type="button" title="导入本地 TXT 或 Markdown 原文">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4m0 0L8 8m4-4 4 4M5 14v5h14v-5"/></svg>导入
+          </button>
+          <button class="button-small" id="sampleButton" type="button" title="恢复原创演示原文">示例</button>
+          <input id="fileInput" type="file" accept=".txt,.md,text/plain,text/markdown" hidden />
+          <input id="projectInput" type="file" accept=".json,application/json" hidden />
+        </div>
+
+        <div class="source-stats" id="sourceStats"></div>
+
+        <div class="section-rule"><span>已锁定证据</span><i></i><span class="small-count" id="evidenceCount">0 条</span></div>
+        <div class="evidence-list" id="evidenceList"></div>
+
+        <div class="fidelity-note">
+          <span class="fidelity-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 4.5 6v5.5c0 4.4 3.1 7.8 7.5 9.5 4.4-1.7 7.5-5.1 7.5-9.5V6L12 3Z"/><path d="m8.7 12 2.3 2.3 4.4-4.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          <span><b>只重演原文的结论。</b>骰值不可重掷；能被调整的是呈现，不是故事。</span>
+        </div>
+      </aside>
+
+      <section class="stage-column" aria-label="影片预演">
+        <div class="stage-topline">
+          <div class="stage-caption">
+            <span class="stage-dot"></span>
+            <span class="stage-kicker">实时画面</span>
+            <span class="shot-kind-chip" id="shotKindChip">选项骰</span>
+            <span class="shot-location" id="shotLocation">旧邮局 · 柜台</span>
+          </div>
+          <div class="style-switch" role="group" aria-label="切换成片皮肤">
+            <button type="button" data-style="novel" class="is-active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 9h8M8 13h6"/><circle cx="17.4" cy="16.6" r="1.6" fill="currentColor" stroke="none"/></svg>视觉小说</button>
+            <button type="button" data-style="collage"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m4 5 7-2 2 7-8 3-1-8Zm9 1 7 2-2 8-6-3 1-7ZM6 15l7 2-3 5-6-3 2-4Z"/></svg>漫画拼贴</button>
+          </div>
+        </div>
+
+        <div class="player-shell">
+          <div class="canvas-wrap">
+            <canvas id="previewCanvas" width="1280" height="720" aria-label="当前安科分镜预览"></canvas>
+            <div class="canvas-corner tl"></div><div class="canvas-corner tr"></div><div class="canvas-corner bl"></div><div class="canvas-corner br"></div>
+            <span class="live-chip"><i></i>分镜预览</span>
+          </div>
+        </div>
+
+        <div class="transport" aria-label="播放控制">
+          <button class="restart-button" id="restartButton" type="button" title="回到片头（Home）" aria-label="回到片头">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5v14M5 12a7.35 7.35 0 1 1 2.15 5.2"/><path d="M5 19v-5.2h5.2" opacity=".25"/></svg>
+          </button>
+          <button class="skip-button" id="prevButton" type="button" title="上一镜（←）" aria-label="上一镜">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M7 5v14M18 6l-8 6 8 6V6Z"/></svg>
+          </button>
+          <button class="play-button" id="playButton" type="button" title="播放或暂停（空格）" aria-label="播放预演">
+            <svg class="icon-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8.2 4.6a1 1 0 0 1 1.53-.84l10 7.4a1 1 0 0 1 0 1.65l-10 7.4a1 1 0 0 1-1.53-.83V4.6Z"/></svg>
+            <svg class="icon-pause" viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="5" width="3.6" height="14" rx="1"/><rect x="13.4" y="5" width="3.6" height="14" rx="1"/></svg>
+          </button>
+          <button class="skip-button" id="nextButton" type="button" title="下一镜（→）" aria-label="下一镜">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M17 5v14M6 6l8 6-8 6V6Z"/></svg>
+          </button>
+          <div class="timeline-scrub"><input id="scrubber" type="range" min="0" max="1" step="0.01" value="0" aria-label="预演进度" /></div>
+          <div class="timecode"><span id="timeNow">00:00.0</span><i>/</i><span id="timeTotal">00:00</span></div>
+        </div>
+
+        <section class="timeline-panel" aria-label="分镜时间线">
+          <div class="timeline-heading">
+            <div><span class="timeline-title">分镜轨道</span><span class="timeline-sub" id="timelineSummary">全部镜头</span></div>
+            <div class="timeline-legend"><span><i class="lg-dialogue"></i>对白</span><span><i class="lg-narrative"></i>叙事</span><span><i class="lg-dice"></i>骰点</span></div>
+          </div>
+          <div class="timeline-scroll-wrap">
+            <div class="timeline-track" id="timelineTrack" tabindex="0" role="list" aria-label="点选任意镜头"></div>
+            <button class="timeline-end" id="timelineEnd" type="button" title="到最后一个镜头" aria-label="到最后一个镜头">›</button>
+          </div>
+        </section>
+      </section>
+
+      <aside class="panel inspector-panel" aria-label="镜头设置">
+        <div class="panel-heading inspector-heading">
+          <span class="step-mark warm">02</span>
+          <div>
+            <h2>镜头设置</h2>
+            <p>改呈现，不改原骰点</p>
+          </div>
+          <span class="mini-tag">即时生效</span>
+        </div>
+        <div id="inspectorBody" class="inspector-body"></div>
+      </aside>
+    </main>
+
+    <footer class="statusbar">
+      <div class="status-left"><span class="saved-dot"></span><span id="saveStatus">项目已自动保存在这台电脑的浏览器中</span></div>
+      <div class="status-right"><span><kbd>空格</kbd>播放</span><span><kbd>←</kbd><kbd>→</kbd>切换镜头</span><span><kbd>Ctrl</kbd><kbd>Z</kbd>撤销</span><span class="version-label">骰幕 0.1 · 阶段样片</span></div>
+    </footer>
+
+    <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+    <div class="modal-backdrop" id="exportModal" hidden>
+      <section class="export-dialog" role="dialog" aria-modal="true" aria-labelledby="exportTitle">
+        <button class="modal-close" id="exportClose" type="button" aria-label="关闭导出窗口">×</button>
+        <div class="export-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3V9Z" fill="currentColor" stroke="none"/></svg></div>
+        <div id="exportIntro">
+          <span class="eyebrow">准备好，让文字动起来</span>
+          <h2 id="exportTitle">导出一支演示成片</h2>
+          <p class="export-lead">程序会按当前分镜与皮肤逐帧绘制，再用本机编码器合成为真正的 MP4。渲染期间请保持这个页面打开。</p>
+          <div class="export-summary">
+            <div><span>当前皮肤</span><strong id="exportStyleLabel">视觉小说</strong></div>
+            <div><span>预计片长</span><strong id="exportDurationLabel">01:02</strong></div>
+            <div><span>镜头数</span><strong id="exportShotsLabel">13</strong></div>
+            <div><span>已锁定骰点</span><strong id="exportRollsLabel">2 条</strong></div>
+          </div>
+          <div class="export-option-row">
+            <label for="exportWidth">输出画幅</label>
+            <select id="exportWidth"><option value="1920">1920 × 1080 · 清晰成片</option><option value="1280">1280 × 720 · 渲染更快</option></select>
+          </div>
+          <p class="export-footnote">本样片暂时是静音画面，不含配音或配乐；原文里的作者手记默认留在场外。</p>
+          <div class="export-actions"><button class="button-ghost" id="exportCancel" type="button">再改一下</button><button class="button-primary" id="exportStart" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3V9Z" fill="currentColor" stroke="none"/></svg>开始渲染</button></div>
+        </div>
+        <div id="exportProgress" hidden>
+          <span class="eyebrow">正在逐帧绘制</span>
+          <h2>把分镜压进一帧帧里……</h2>
+          <div class="render-progress-wrap"><div class="render-progress"><span id="exportProgressBar"></span></div><strong id="exportPercent">0%</strong></div>
+          <p class="export-lead" id="exportStatusLine">正在启动无头渲染器与画面合成。</p>
+          <div class="render-facts"><span><i></i>原文骰值锁定</span><span><i></i>同一画面函数预览</span><span><i></i>导出后可回放下载</span></div>
+        </div>
+        <div id="exportDone" hidden>
+          <span class="eyebrow">第一支成片，出炉</span>
+          <h2>已经可以放映了。</h2>
+          <video id="exportVideo" controls playsinline preload="metadata"></video>
+          <div class="export-actions"><button class="button-ghost" id="exportAgain" type="button">继续编辑</button><a class="button-primary" id="exportDownload" href="#" download><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 18v3h16v-3"/></svg>下载 MP4</a></div>
+          <p class="export-footnote">文件也已写入本机项目目录的 exports 文件夹。</p>
+        </div>
+        <div id="exportError" hidden>
+          <span class="eyebrow">这次没有压出来</span>
+          <h2>渲染没有完成。</h2>
+          <p class="export-error-detail" id="exportErrorDetail"></p>
+          <div class="export-actions"><button class="button-ghost" id="exportRetryCancel" type="button">返回画布</button><button class="button-primary" id="exportRetry" type="button">再试一次</button></div>
+        </div>
+      </section>
+    </div>
+
+    <script type="module" src="/src/web/app.js"></script>
+  </body>
+</html>

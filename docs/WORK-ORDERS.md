@@ -1,0 +1,333 @@
+# M骑D 工单池
+
+规划方：MiniMax-M4（本页作者）。执行方：DeepSeek-V4.1-Flash。
+
+> 用法：一次只发一张工单。发的时候把「通用规则」和那一张工单一起交给执行方，不要把整份文件贴过去。
+> 派发方式二选一：① 在 DSH 里由规划方用子代理（`deepseek-official/deepseek-flash`）派发；② 手动复制粘贴。
+> 本页是执行方的唯一输入。背景与取舍看 [IMPORT-PLAN](IMPORT-PLAN.md)，字段看 [DATA-CONTRACT](DATA-CONTRACT.md)，现状看 [HANDOFF](HANDOFF.md)。
+> 2026-12-17 建。行号是当时的近似值，以 `rg -n` 定位为准。
+
+## 通用规则（每张工单都适用）
+
+1. 只改「允许改动」列出的文件。其他文件一律不碰，包括看起来顺手能改的。
+2. 先读「必读」里的定位锚点再动手。不要整份读 `renderer.js`、`app.js`、`scenes.js`，用 `rg -n` 定位到函数后只读那几十行。
+3. 不新增依赖、不升级依赖、不改 `package.json`、不装全局软件。
+4. 不动 `exports/` 下的三个交付物（成片、项目 JSON、原文），不重渲染全片。
+5. 不启动、不重启 `http://127.0.0.1:4316` 的演示服务。验收脚本自己起临时端口。
+6. 不重构已有函数，不改已有测试的预期，只追加。
+7. 界面文案、注释、提示语用中文；标识符、路径、命令保持英文原样。
+8. 锚点找不到、代码行为与工单描述不符：立刻停止，原样汇报，不要自行发挥。
+9. 验收失败最多修 2 次；仍失败就停下汇报，不要扩大改动范围，不要放宽验收标准。
+10. 本项目不是 git 仓库，不需要提交或备份。
+
+## 汇报格式（固定 5 行）
+
+```
+改动：<文件路径 + 每个文件改了什么，各一句>
+验收：<命令 + 结果，例如 npm test 全部通过（比基线多 3 条）、npm run check:ui 全部通过（比基线多 1 条）>
+未完成：<没有就写"无">
+不符：<与工单描述不一致的地方；没有就写"无">
+建议：<下一张工单编号或需要规划方决定的事；没有就写"无">
+```
+
+## 工单状态
+
+| 编号 | 名称 | 依赖 | 状态 |
+|---|---|---|---|
+| W1 | 打开项目 JSON | 无 | 已完成（2026-12-17） |
+| W2 | 文本导入的编码与体积 | 无 | 待派发 |
+| W3a | 图片占位节点（数据层） | 无 | 待派发 |
+| W3b | 图片占位画面与右栏 | W3a | 待派发 |
+| W4 | 单文件 HTML 线性化 | 无（占位符约定见 W3a） | 待派发 |
+| W5 | 楼层过滤与去噪 | W4 | 纲要 |
+| W6 | 格式区间 | W4 | 纲要 |
+| W7 | 图片文件夹落地与位置互跳 | W3b、W4 | 纲要 |
+| W8 | 链接取页（参考） | W4 | 纲要 |
+| W9 | 书签脚本（参考） | W4 | 纲要 |
+| M1 系列 | 解析器规则扩展 | 需要真实样本 | 暂缓 |
+
+第一批 W1、W2、W3a、W4 互不依赖，可以按任意顺序派，但同一时间只跑一张。
+
+验收里写的条数一律按“比派发前多 N 条”理解：派发前先跑一遍基线命令，记下条数；完成后条数 = 基线 + N，且全部通过。不要按绝对数字验收，因为别的工单会先加断言。
+
+---
+
+## W1 打开项目 JSON
+
+**目标**：让"保存项目"下载的 JSON 能重新打开，节点、骰值、皮肤、时长原样还原。
+
+**必读**（每处只读几十行）
+- `src/web/app.js`：`loadSaved`（约 98–108 行，看 schema 校验写法）、`loadProject`（约 139–157 行）、`handleFile`（约 725–741 行）、`downloadProjectJson`（约 743 行起）、事件绑定区（约 876–892 行）。
+- `src/web/index.html`：顶部按钮区（约 44–46 行）和左栏导入区（约 82–91 行）。
+- `scripts/check-ui.mjs`：`ok()` 的写法（约 30–34 行）和结尾（约 102–103 行）。
+
+**允许改动**：`src/web/app.js`、`src/web/index.html`、`scripts/check-ui.mjs`。
+
+**实施步骤**
+1. `index.html`：在 `#saveButton` 后面加一个 `#openButton`（`class="button-ghost"`，`title="打开已保存的项目 JSON"`，文字"打开项目"）。在左栏 `#fileInput` 后面加 `<input id="projectInput" type="file" accept=".json,application/json" hidden />`。
+2. `app.js`：新增 `async function handleProjectFile(file)`：
+   - `!file` 直接返回；`file.size === 0` 提示“这个文件是空的”并返回。
+   - 超过 12 MB：提示“这份项目文件超过 12 MB”，返回。
+   - `JSON.parse(await file.text())` 失败：提示"这不是有效的 JSON 文件"，返回。
+   - 校验 `project.schema === "dice-reel.project/0.1"` 且 `Array.isArray(project.nodes)`，否则提示"这不是骰幕项目文件"，返回。
+   - `if (!askDiscardEdits("打开项目")) return;`
+   - 调用 `loadProject(project)`。**不要**清空 `state.selectedId`，保持 `loadProject` 原有的选择逻辑。
+   - 提示成功：`已打开项目《${state.project.title}》：${state.project.nodes.length} 段内容。`
+3. `app.js` 事件绑定：`#openButton` 点击触发 `#projectInput.click()`；`#projectInput` 的 `change` 里**先**取 `const file = e.target.files?.[0]`、**再** `e.target.value = ""`、**然后** `await handleProjectFile(file)`（顺序照 `#fileInput` 现有写法）。
+4. `check-ui.mjs`：在"整个回归期间页面无脚本错误"这条断言之前，插入下面这段（可按实际选择器微调，但断言内容不要放宽）：
+
+```js
+const [download] = await Promise.all([page.waitForEvent("download"), page.click("#saveButton")]);
+const savedProject = JSON.parse(fs.readFileSync(await download.path(), "utf8"));
+savedProject.nodes[0].text = "打开项目自检：字幕已改";
+await page.locator("#projectInput").setInputFiles({
+  name: "自检项目.json",
+  mimeType: "application/json",
+  buffer: Buffer.from(JSON.stringify(savedProject), "utf8")
+});
+await page.waitForTimeout(500);
+await page.locator('.shot-card[data-shot-id="line-001"]').click();
+await page.waitForTimeout(200);
+await ok("打开项目 JSON 能还原节点与字幕",
+  (await page.locator("#fieldText").inputValue()) === "打开项目自检：字幕已改" &&
+  (await page.locator("#sourceInput").inputValue()).includes("雾港的雨"));
+const reopened = JSON.parse(await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1")));
+await ok("打开后的项目与上传的 JSON 逐字段相同（节点、骰值、皮肤、时长都还原）",
+  JSON.stringify(reopened) === JSON.stringify(savedProject));
+```
+
+   上面第二条要求整份相等，所以 `loadProject` 之后不能再改项目对象，自动保存也要已经落盘（等待 500 ms 足够）。如果这条因为 `normalizeProject` 补了字段而不相等，先看补了什么，在汇报里写出来，不要直接放宽。
+
+**验收**
+- `npm test` → 全部通过、条数不变。
+- `npm run check:ui` → 全部通过，比基线多 2 条。
+
+**完成定义**：两条命令都通过；改动文件只有上面三个；原有断言一条没删没改。
+
+---
+
+## W2 文本导入的编码与体积
+
+**目标**：GBK 编码的 TXT 能读成中文；非文本文件给出明确提示。
+
+**必读**
+- `src/web/app.js`：`handleFile`（约 725–741 行）、`toast`（约 48–58 行）。
+- `scripts/check-ui.mjs`：结尾（约 102 行）和 `--export` 分支里"重新拆解"的写法（约 80–84 行）。
+
+**允许改动**：`src/web/app.js`、`scripts/check-ui.mjs`。
+
+**实施步骤**
+1. `handleFile` 改为先读 `const buffer = await file.arrayBuffer()`，再解码：
+   - 先试 `new TextDecoder("utf-8", { fatal: true }).decode(buffer)`。
+   - 抛错则改用 `new TextDecoder("gb18030").decode(buffer)`，并提示"这份文本不是 UTF-8，已按 GBK 读取；若出现乱码请另存为 UTF-8"。
+   - 两种都失败：提示"无法识别这份文件的编码"，返回。
+2. 体积上限仍为 2 MB，文案保留。文件名、标题、拆解流程不变。
+3. `check-ui.mjs`：在"整个回归期间页面无脚本错误"之前插入：
+
+```js
+await page.locator("#fileInput").setInputFiles({
+  name: "gbk.txt",
+  mimeType: "text/plain",
+  // GBK 编码的"年糕：测试"
+  buffer: Buffer.from([0xC4, 0xEA, 0xB8, 0xE2, 0xA3, 0xBA, 0xB2, 0xE2, 0xCA, 0xD4])
+});
+await page.waitForTimeout(500);
+await ok("GBK 文本文件能读成中文并拆解",
+  (await page.locator("#sourceInput").inputValue()).includes("年糕：测试") &&
+  (await page.locator("#sourceStats").innerText()).includes("1 段内容"));
+```
+
+**验收**：`npm test` 全部通过、条数不变；`npm run check:ui` 全部通过，比基线多 1 条。
+
+**完成定义**：两条通过；`handleFile` 之外没有顺手改别的函数。
+
+---
+
+## W3a 图片占位节点（数据层）
+
+**目标**：原文里独占一行的 `{{img:001}}` 变成一个 `image` 节点，位置锚定到原文。只改数据，不动画面。
+
+**约定（后续工单都依赖它）**：图片占位符写作 `{{img:NNN}}`，`NNN` 是三位数字，从 `001` 起。整行恰好是占位符时生成一个图片节点；占位符夹在文字中间时不拆节点，原样留在该段文字里。
+
+**必读**
+- `src/core/parser.mjs`：`parseSource` 主循环开头（约 133–155 行，看 `if (!trimmed) continue;` 之后、`heading` 之前的位置）和 `makeNode`（约 157–178 行）。
+- `src/core/timeline.mjs`：`autoDuration`（约 4–16 行）。
+- `src/core/sample.mjs`：`KIND_LABELS`（约 69–77 行）。
+- `tests/parser.test.mjs`：前 40 行，照它的风格追加用例。
+
+**允许改动**：`src/core/parser.mjs`、`src/core/timeline.mjs`、`src/core/sample.mjs`、`tests/parser.test.mjs`。
+
+**实施步骤**
+1. `parser.mjs`：在 `if (!trimmed) continue;` 之后加一支：
+
+```js
+const imageLine = trimmed.match(/^\{\{img:(\d{3})\}\}$/);
+if (imageLine) {
+  nodes.push(makeNode("image", { assetId: imageLine[1], text: "" }));
+  continue;
+}
+```
+
+   不加 warning，不改 `raw`、`sourceStart`、`sourceEnd`（`makeNode` 已保证不变量）。行内占位符不要特殊处理。
+2. `sample.mjs`：`KIND_LABELS` 加 `image: "图片"`。
+3. `timeline.mjs`：`autoDuration` 加 `if (node.kind === "image") return 3.2;`。
+4. `tests/parser.test.mjs` 追加 3 条：
+   - 整行占位 → 得到一个 `kind === "image"`、`assetId === "001"`、`raw === "{{img:001}}"` 的节点。
+   - 行内占位（`雨下了整晚。{{img:002}}`）→ 不产生 image 节点，该段 `text` 原样包含占位符。
+   - 含占位符的原文：每个节点的 `source.text.slice(node.sourceStart, node.sourceEnd) === node.raw` 都成立。
+
+**验收**：`node --check src/core/parser.mjs && node --check src/core/timeline.mjs && npm test` → 全部通过，比基线多 3 条。
+
+**完成定义**：三条新用例通过；没有改 `renderer.js` 和 `app.js`；在汇报的"不符"里说明预览里图片镜头现在是什么样子（预期：只有背景，没有字幕）。
+
+---
+
+## W3b 图片占位画面与右栏
+
+**目标**：图片节点在预览和导出里画出一张"素材未绑定"的占位卡，右栏给出只读说明，不再是空镜头。
+
+**依赖**：W3a 已完成。
+
+**必读**
+- `src/web/renderer.js`：用 `rg -n "function drawAside|node.kind === \"aside\"|drawFrame" src/web/renderer.js` 定位，读 `drawAside` 的签名和分发链（约 1405–1415 行）。
+- `src/web/app.js`：用 `rg -n "inspectorBody|inspector-tip" src/web/app.js` 定位右栏渲染，看它怎样按 `kind` 分支。
+
+**允许改动**：`src/web/renderer.js`、`src/web/app.js`、`scripts/check-ui.mjs`。
+
+**实施步骤**
+1. `renderer.js`：加 `drawImagePlaceholder(ctx, project, node, lt, duration)`，放在 `drawAside` 旁边。画面内容：沿用现有底图，画一张居中的卡片，标题"图片 {{assetId}}"，副标题"素材尚未绑定 · 原文第 N 行"（N 用 `node.line`）。只用文件里已有的 `label`、`roundRect` 等基础函数，不新增美术，不引入新依赖。在分发链加 `else if (node.kind === "image") drawImagePlaceholder(ctx, project, node, lt, duration);`。
+2. `app.js`：右栏对 `kind === "image"` 显示一段只读说明（图片编号、原文行号、"素材绑定将在后续工单提供"），不提供任何可编辑字段。
+3. `check-ui.mjs`：加 1 条断言。镜头卡带 `kind-${kind}` 类和 `KIND_LABELS` 文字（见 `app.js` 约 295–297 行），所以可以直接用 `.shot-card.kind-image` 定位：
+
+```js
+const beforeImage = await hashCanvas();
+await page.locator("#sourceInput").fill("# 占位自检\n\n雨下了整晚。\n{{img:001}}");
+await page.click("#parseButton");
+await page.waitForTimeout(500);
+await page.locator(".shot-card.kind-image").click();
+await page.waitForTimeout(300);
+await ok("图片占位节点能上屏并画出占位卡",
+  (await page.locator(".shot-card.kind-image").count()) === 1 && (await hashCanvas()) !== beforeImage);
+```
+
+   必须先点那张图片卡再比哈希：拆解完默认停在第一段叙事上，不点的话画布不会变成占位卡。
+
+**验收**：`npm test` 全部通过、条数不变；`npm run check:ui` 全部通过，比基线多 1 条。
+
+**完成定义**：两条通过；`drawImagePlaceholder` 之外没有改 `renderer.js` 的其他绘制函数。
+
+---
+
+## W4 单文件 HTML 线性化
+
+**目标**：把"另存为网页"的单文件 HTML 变成线性化原文：保留页面顺序、楼层和图片占位符。不下载图片，不识别格式。
+
+**必读**
+- `src/web/app.js`：`handleFile`（约 725–741 行，或 W2 改后的版本）、事件绑定区。
+- `src/web/index.html`：`#fileInput`（约 90 行）。
+- `scripts/check-ui.mjs`：开头（约 1–27 行，看怎样起服务和浏览器）和 `--export` 分支（约 79–101 行）。
+
+**允许改动**：新建 `src/core/html-blocks.js`、`src/web/app.js`、`src/web/index.html`、`scripts/check-ui.mjs`。
+
+**关键约束**：只用浏览器自带的 `DOMParser`，不引入 jsdom、cheerio 等任何依赖。核心函数写成接收 `document` 的纯函数，这样既能在页面里跑，也能在验收脚本里跑。
+
+**实施步骤**
+1. 新建 `src/core/html-blocks.js`，导出两个函数：
+
+```js
+// 返回 { blocks, floors }
+// block: { type: "text" | "image", floor, text?, src?, alt?, width?, height?, inline? }
+// floor: { index, author }   ← 只有元信息，没有偏移
+export function extractBlocks(doc) { /* … */ }
+
+// 参数：blocks 数组 + extractBlocks 返回的 floors 元信息数组。返回 { text, assets, floors }
+// assets[i]: { id: "001", src, alt, width, height, origin: { floor, blockIndex, offset } }
+// floors[i]: { index, author, start, end }   ← 这里的 floors 才带偏移
+export function linearize(blocks, floors) { /* … */ }
+```
+
+   规则（照此实现，不要自行扩展）：
+   - 容器：先取 `doc.querySelectorAll("article")`；一个都没有就退到 `doc.body`。
+   - 每个 `article` 是一个楼层。`index` 取 `Number(article.dataset.floor)`，没有这个属性或不是数字时按出现顺序从 1 起；`author` 取 `article.dataset.author || null`。退到 `body` 时整个 body 算一个楼层，`index` 为 1，`author` 为 `null`。block 的 `floor` 字段用楼层的 `index`。
+   - 遍历时先判跳过：`script`、`style`、`noscript`、`iframe`、`video`、`audio`、`svg`、`nav`、`footer`，以及 `class` 含 `signature` 的元素，整棵子树都不进入。
+   - 再判块级：`p`、`div`、`h1`–`h6`、`li`、`blockquote`、`pre`、`table` 各产出一个块。产出一个块后**不再下钻**它内部的块级子元素（只取其中的文字和图片），避免重复计数。
+   - 块内文字把连续空白折叠成一个空格并去掉首尾空白。块里既没有文字也没有图片时不产出块。
+   - `img`：所在块里没有别的文字时，它是独立图片块；否则是行内图片，在该块文字的原位置插入 `{{img:NNN}}`。
+   - 不在任何块级元素里的 `img`（例如直接挂在楼层容器下）算独立图片块。楼层容器下的裸文字节点（通常是换行和缩进）忽略，不产出块。
+   - 字段类型：`src`、`alt` 取属性值，缺省 `""`；`width`、`height` 取 `Number(getAttribute(...))`，缺属性或不是数字时为 `null`；`inline` 是布尔值。
+   - 编号从 `001` 起，按出现顺序。
+   - 线性化：块与块之间用 `\n`，楼层与楼层之间用 `\n\n`。
+   - 楼层区间：`floors[i].start` 是该楼层首块在 `text` 里的偏移（第一个为 0）；`floors[i].end` 等于下一个楼层的 `start`，最后一个楼层的 `end` 等于 `text.length`。也就是区间首尾相接，楼层之间的 `\n\n` 算在前一个楼层头上。
+   - `linearize` 按传入的 `floors` 元信息的原顺序生成带偏移的楼层区间；元信息里有的楼层即使一个块都没有也要保留，`start` 和 `end` 都等于下一个楼层的 `start`（最后一个为 `text.length`）。
+   - `assets[i].origin`：`floor` 是楼层的 `index`，`blockIndex` 是该图片所在块在 `blocks` 数组里的下标（从 0 起），`offset` 是占位符 `{{img:NNN}}` 在 `text` 里的起始偏移。
+
+2. `index.html`：`#fileInput` 的 `accept` 加上 `.html,.htm,text/html`。
+3. `app.js`：`handleFile` 里按扩展名分流：`.html`/`.htm` 走 `new DOMParser().parseFromString(text, "text/html")` → `extractBlocks(doc)` → `linearize(blocks, floors)`；把得到的 `text` 放进 `sourceInput` 并照常 `splitSource`。其它扩展名保持原逻辑。解码沿用 `handleFile` 现有方式（W2 完成后就是它的新写法），不要另起一套。体积上限：HTML 分支放宽到 20 MB（另存的单文件网页常超过 2 MB），文本分支仍是 2 MB。
+4. `check-ui.mjs`：加 `--import` 分支（照 `--export` 的写法，开头加 `const withImport = process.argv.includes("--import")`）。分支里直接用现有的 `page`（它已经停在 `origin + "/"` 上，同源），不要 `newPage()`，也不要 `setContent()`：`setContent` 会把页面变成 `about:blank`，从那里动态 `import()` 属于跨源模块请求，`server.mjs` 的静态响应没有 CORS 头，会被拦。夹具用 `DOMParser` 在页面里解析，不碰现有 DOM：
+
+```js
+const result = await page.evaluate(async ({ origin, html }) => {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const mod = await import(origin + "/src/core/html-blocks.js");
+  const { blocks, floors } = mod.extractBlocks(doc);
+  return mod.linearize(blocks, floors);
+}, { origin, html: FIXTURE_HTML });
+```
+
+   夹具（内联为 `FIXTURE_HTML` 常量）：
+
+```html
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>测试帖 · 第 1 页</title></head>
+<body>
+<nav class="pager">上一页 下一页</nav>
+<article class="post" data-floor="1" data-author="楼主甲">
+  <h2>第一章 雨夜</h2>
+  <p>雨下了整晚。<img src="images/01.png" alt="雨夜街口" width="640" height="360"></p>
+  <p>年糕的夜视【1d100：57+15=72】（高于60就能看清）</p>
+  <img src="images/02.png" alt="独立插图" width="800" height="450">
+  <div class="signature">签名档：我的论坛签名</div>
+</article>
+<article class="post" data-floor="2" data-author="路人乙">
+  <p>路人回复：催更！</p>
+</article>
+<article class="post" data-floor="3" data-author="楼主甲">
+  <blockquote>引用 2 楼：催更！</blockquote>
+  <p>【场景：旧邮局 · 柜台】</p>
+  <p>年糕：今日收信一封……</p>
+</article>
+<footer>页脚版权</footer>
+<script>console.log("不应被抓取")</script>
+</body>
+</html>
+```
+
+   断言 6 条：
+   - 楼层 3 个，作者依次为 楼主甲、路人乙、楼主甲。
+   - 图片 2 个：第一个 `src === "images/01.png"`、`alt === "雨夜街口"`、`width === 640`；第二个 `src === "images/02.png"`。
+   - 文本里 `{{img:001}}` 紧跟在"雨下了整晚。"之后；`{{img:002}}` 独占一行。
+   - 文本里没有"签名档"、没有"上一页"、没有"页脚版权"、没有"不应被抓取"。
+   - 楼层区间首尾相接：`floors[0].start === 0`，每个 `floors[i].end === floors[i + 1].start`，最后一个 `end === text.length`。
+   - `assets[0].origin.floor === 1`，`assets[1].origin.floor === 1`，且 `assets[0].origin.offset === text.indexOf("{{img:001}}")`。
+
+**验收**
+- `node --check src/core/html-blocks.js && npm test` → 全部通过、条数不变。
+- `node scripts/check-ui.mjs --import` → 全部通过，比默认的 `npm run check:ui` 多 6 条。
+- `npm run check:ui` → 全部通过、条数不变。
+
+**完成定义**：三条命令都通过；没有新增依赖；没有改 `package.json`。
+
+---
+
+## 后续工单纲要（前置完成后由规划方展开，暂不派发）
+
+| 编号 | 目标 | 前置 | 关键取舍 |
+|---|---|---|---|
+| W5 | 楼层过滤：默认只留作者楼层，可切回全量；剔除签名档、编辑记录、目录楼 | W4 | 过滤在 `extractBlocks` 之后做，不改线性化 |
+| W6 | 格式区间 `source.marks[]`：加粗、斜体、颜色、居中；人工改过文案的节点标"格式已丢失" | W4 | 区间按字符偏移，落在 `source.text` 上 |
+| W7 | 图片落地：选文件夹（`webkitdirectory`）绑定素材，按哈希去重，缩略图，原文位置互跳 | W3b、W4 | 用文件夹选择而不是 zip，避免引入解压依赖 |
+| W8 | 链接取页（参考）：本地服务用已有 `playwright-core` 取一次页面 | W4 | 只对已核对、无需登录的站点；失败要给出可读原因和回退指引 |
+| W9 | 书签脚本（参考）：在已登录页面里导出中间 JSON 再导入 | W4 | 复用 W4 的 `extractBlocks`/`linearize` |
+
+M1 解析器规则扩展（多骰并列、嵌套补骰链、批量好感骰、识别边界）暂缓：手头只有范本第 1 页的核对记录，没有可回归的样本，先不写工单。
