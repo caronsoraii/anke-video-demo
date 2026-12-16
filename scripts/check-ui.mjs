@@ -99,23 +99,25 @@ try {
     await ok("界面真实导出1280×720短片并可回放下载", info.width === 1280 && info.height === 720 && info.ready >= 1 && Math.abs(info.duration - 11.6) < 0.4 && response.ok && response.headers.get("content-type").includes("video/mp4"));
     await page.click("#exportAgain");
   }
-  const [download] = await Promise.all([page.waitForEvent("download"), page.click("#saveButton")]);
-  const savedProject = JSON.parse(fs.readFileSync(await download.path(), "utf8"));
-  savedProject.nodes[0].text = "打开项目自检：字幕已改";
-  await page.locator("#projectInput").setInputFiles({
-    name: "自检项目.json",
-    mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(savedProject), "utf8")
-  });
-  await page.waitForTimeout(500);
-  await page.locator('.shot-card[data-shot-id="line-001"]').click();
-  await page.waitForTimeout(200);
-  await ok("打开项目 JSON 能还原节点与字幕",
-    (await page.locator("#fieldText").inputValue()) === "打开项目自检：字幕已改" &&
-    (await page.locator("#sourceInput").inputValue()).includes("雾港的雨"));
-  const reopened = JSON.parse(await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1")));
-  await ok("打开后的项目与上传的 JSON 逐字段相同（节点、骰值、皮肤、时长都还原）",
-    JSON.stringify(reopened) === JSON.stringify(savedProject));
+  if (!withExport) {
+    const [download] = await Promise.all([page.waitForEvent("download"), page.click("#saveButton")]);
+    const savedProject = JSON.parse(fs.readFileSync(await download.path(), "utf8"));
+    savedProject.nodes[0].text = "打开项目自检：字幕已改";
+    await page.locator("#projectInput").setInputFiles({
+      name: "自检项目.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(savedProject), "utf8")
+    });
+    await page.waitForTimeout(500);
+    await page.locator('.shot-card[data-shot-id="line-001"]').click();
+    await page.waitForTimeout(200);
+    await ok("打开项目 JSON 能还原节点与字幕",
+      (await page.locator("#fieldText").inputValue()) === "打开项目自检：字幕已改" &&
+      (await page.locator("#sourceInput").inputValue()).includes("雾港的雨"));
+    const reopened = JSON.parse(await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1")));
+    await ok("打开后的项目与上传的 JSON 逐字段相同（节点、骰值、皮肤、时长都还原）",
+      JSON.stringify(reopened) === JSON.stringify(savedProject));
+  }
   await ok("整个回归期间页面无脚本错误", errors.length === 0);
   console.log(`界面回归完成：${passed} 项通过${withExport ? "（含真实短导出）" : ""}。`);
 } finally {
