@@ -387,8 +387,11 @@ const result = await page.evaluate(async ({ origin, html }) => {
 - `node --check src/core/html-blocks.js && npm test` → 全部通过、条数不变。
 - `node scripts/check-ui.mjs --import` → 全部通过，比默认的 `npm run check:ui` 多 6 条。
 - `npm run check:ui` → 全部通过、条数不变。
+- `npm run check:export` → 全部通过、条数不变（本单改了共用脚本，必须连跑导出回归）。
 
-**完成定义**：三条命令都通过；没有新增依赖；没有改 `package.json`。
+**真实样本复核（2026-12-17 重审要求）**：当前没有拿到真实单文件 HTML 样本，先用合成夹具开工。真实样本到位后必须复核 `extractBlocks` 的容器（`article` → `body` 兜底）与跳过标签规则，不符则返工；真实样本不入公开仓库，夹具只用自制合成内容。
+
+**完成定义**：四条验收命令都通过；没有新增依赖；没有改 `package.json`。
 
 ---
 
