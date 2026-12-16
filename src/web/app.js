@@ -729,7 +729,23 @@ async function handleFile(file) {
     return;
   }
   try {
-    const text = await file.text();
+    const buffer = await file.arrayBuffer();
+    let text;
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+    } catch {
+      try {
+        text = new TextDecoder("gb18030").decode(buffer);
+      } catch {
+        toast("无法识别这份文件的编码", "error");
+        return;
+      }
+      if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\uFFFD]/.test(text)) {
+        toast("这看起来不是文本文件；若是 UTF-16 文本请另存为 UTF-8", "warn");
+        return;
+      }
+      toast("这份文本不是 UTF-8，已按 GBK 读取；若出现乱码请另存为 UTF-8", "warn");
+    }
     if (!askDiscardEdits("导入所选原文")) return;
     sourceInput.value = text;
     updateSourceCount();

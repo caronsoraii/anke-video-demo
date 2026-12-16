@@ -118,6 +118,26 @@ try {
     await ok("打开后的项目与上传的 JSON 逐字段相同（节点、骰值、皮肤、时长都还原）",
       JSON.stringify(reopened) === JSON.stringify(savedProject));
   }
+  // 这两条断言后当前项目变为 gbk.txt 的 1 段结果；再往后依赖示例项目状态须排在前面或限定 !withExport。
+  await page.locator("#fileInput").setInputFiles({
+    name: "gbk.txt",
+    mimeType: "text/plain",
+    // GBK 编码的"年糕：测试"
+    buffer: Buffer.from([0xC4, 0xEA, 0xB8, 0xE2, 0xA3, 0xBA, 0xB2, 0xE2, 0xCA, 0xD4])
+  });
+  await page.waitForTimeout(500);
+  await ok("GBK 文本文件能读成中文并拆解",
+    (await page.locator("#sourceInput").inputValue()).includes("年糕：测试") &&
+    (await page.locator("#sourceStats").innerText()).includes("1 段内容"));
+  await page.locator("#fileInput").setInputFiles({
+    name: "图片.png",
+    mimeType: "image/png",
+    buffer: Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00])
+  });
+  await page.waitForTimeout(400);
+  await ok("非文本文件被拒绝且不改动原文",
+    (await page.locator("#sourceInput").inputValue()).includes("年糕：测试") &&
+    (await page.locator("#toastStack").innerText()).includes("这看起来不是文本文件"));
   await ok("整个回归期间页面无脚本错误", errors.length === 0);
   console.log(`界面回归完成：${passed} 项通过${withExport ? "（含真实短导出）" : ""}。`);
 } finally {

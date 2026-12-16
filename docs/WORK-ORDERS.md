@@ -35,7 +35,7 @@
 | 编号 | 名称 | 依赖 | 状态 |
 |---|---|---|---|
 | W1 | 打开项目 JSON | 无 | 已完成（2026-12-17，M4 复审通过） |
-| W2 | 文本导入的编码与体积 | 无 | 待派发 |
+| W2 | 文本导入的编码与体积 | 无 | 已完成（2026-12-17，M4 复审通过） |
 | W3a | 图片占位节点（数据层） | 无 | 待派发 |
 | W3b | 图片占位画面与右栏 | W3a | 待派发 |
 | W4 | 单文件 HTML 线性化 | 无（占位符约定见 W3a） | 待派发 |
@@ -108,10 +108,10 @@ await ok("打开后的项目与上传的 JSON 逐字段相同（节点、骰值�
 
 ## W2 文本导入的编码与体积
 
-**目标**：GBK 编码的 TXT 能读成中文；非文本文件给出明确提示。
+**目标**：GBK 编码的 TXT 能读成中文；非文本 / UTF-16 文件被拒绝并给出明确提示，当前项目不被改动。
 
 **必读**
-- `src/web/app.js`：`handleFile`（约 725–741 行）、`toast`（约 48–58 行）。
+- `src/web/app.js`：`handleFile`（约 725–757 行）、`toast`（约 48–58 行）。
 - `scripts/check-ui.mjs`：结尾（约 102 行）和 `--export` 分支里"重新拆解"的写法（约 80–84 行）。
 
 **允许改动**：`src/web/app.js`、`scripts/check-ui.mjs`。
@@ -119,8 +119,9 @@ await ok("打开后的项目与上传的 JSON 逐字段相同（节点、骰值�
 **实施步骤**
 1. `handleFile` 改为先读 `const buffer = await file.arrayBuffer()`，再解码：
    - 先试 `new TextDecoder("utf-8", { fatal: true }).decode(buffer)`。
-   - 抛错则改用 `new TextDecoder("gb18030").decode(buffer)`，并提示"这份文本不是 UTF-8，已按 GBK 读取；若出现乱码请另存为 UTF-8"。
-   - 两种都失败：提示"无法识别这份文件的编码"，返回。
+   - 抛错则改用 `new TextDecoder("gb18030").decode(buffer)`；若该解码抛错，提示"无法识别这份文件的编码"，返回。
+   - 内容检查（在弹出 GBK 提示与 `askDiscardEdits` 之前）：若解码文本命中 `/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\uFFFD]/`，提示"这看起来不是文本文件；若是 UTF-16 文本请另存为 UTF-8"并返回，不改动当前项目。
+   - 通过内容检查后，再提示"这份文本不是 UTF-8，已按 GBK 读取；若出现乱码请另存为 UTF-8"。
 2. 体积上限仍为 2 MB，文案保留。文件名、标题、拆解流程不变。
 3. `check-ui.mjs`：在"整个回归期间页面无脚本错误"之前插入：
 
@@ -137,9 +138,13 @@ await ok("GBK 文本文件能读成中文并拆解",
   (await page.locator("#sourceStats").innerText()).includes("1 段内容"));
 ```
 
-**验收**：`npm test` 全部通过、条数不变；`npm run check:ui` 全部通过，比基线多 1 条。
+   紧跟其后加一条非文本拒绝断言：用 PNG 头 10 字节 `[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00]`（文件名"图片.png"，`mimeType:"image/png"`）灌入 `#fileInput`，等 400 ms，断言 `#sourceInput` 仍含"年糕：测试"且 `#toastStack` 含"这看起来不是文本文件"。GBK 断言之后，后续依赖示例项目状态的断言必须排在它之前或限定 `!withExport`。
 
-**完成定义**：两条通过；`handleFile` 之外没有顺手改别的函数。
+**验收**：`npm test` 全部通过、条数不变；`npm run check:ui` 全部通过，比派发前基线多 2 条（GBK 1 条 + 非文本拒绝 1 条）；因共用脚本，`npm run check:export` 也要通过（同样多 2 条）。
+
+**完成定义**：上述验收通过；只改 `handleFile`（不外扩）与 `check-ui.mjs` 断言；原有断言一条没删没改。
+
+> 2026-12-17 复审返工：最初目标写了“非文本给出提示”，但非 fatal `gb18030` 几乎能解任何字节，目标与步骤矛盾。按 M4 审阅意见补上控制字符 / 替换符检查、PNG 拒绝断言与上述验收口径。「无法识别这份文件的编码」分支保留：它覆盖运行环境不支持 `gb18030`（构造 `TextDecoder` 抛 `RangeError`）的情形，不是可随手删的死代码。UTF-16 友好解码留后续工单。
 
 ---
 
