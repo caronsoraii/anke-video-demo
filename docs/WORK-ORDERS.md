@@ -50,7 +50,9 @@
 | W9 | 书签脚本（参考） | W4 | 纲要 |
 | M1 系列 | 解析器规则扩展 | 需要真实样本 | 暂缓 |
 
-2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4 → W4R → W7a → W7b。W4R 后 M4 同意 **取消 W5**（原「只看作者楼层」前提不成立，去噪已由 W4R 吸收）；W7a 已完成（本地图片 ID 段匹配 + 手动绑定、缩略图、位置互跳；绑定只存当前页面会话）；**W7b 已完成**（预览与导出画真图、未绑定导出拦截、时间线文案；M4 首审 label 压图已修复复审通过）。**W6 实测推后**（有效格式约 1%，见 ROADMAP）；**W7c 重拆保留图片 src 元信息已完成**（R1 端到端回归修复）→ 下一张 R1 端到端验收。W8/W9 在 R2 之后按需。同一时间只跑一张。
+2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4 → W4R → W7a → W7b → W7c。W4R 后 M4 同意 **取消 W5**（原「只看作者楼层」前提不成立，去噪已由 W4R 吸收）；W7a 已完成（本地图片 ID 段匹配 + 手动绑定、缩略图、位置互跳；绑定只存当前页面会话）；**W7b 已完成**（预览与导出画真图、未绑定导出拦截、时间线文案；M4 首审 label 压图已修复复审通过）；**W7c 重拆保留图片 src 元信息已完成**（R1 端到端回归修复，M4 通过）；**W6 实测推后**（有效格式约 1%，见 ROADMAP）。**R1 链路验证已通过（2026-12-17，真实样本 3–5 楼 123.3s + 自制编号图，17/17 与 4/4；非真素材验收）；真素材验收待用户提供 17 张本地图片。下一张未派（本轮只复盘）：若有本地真图先补真素材验收，否则建议 R2 数据安全（等用户点名）。** W8/W9 在 R2 之后按需。同一时间只跑一张。
+
+> 2026-12-17 全天复盘请以 [docs/HANDOFF.md](HANDOFF.md) 顶部「全天复盘（最新总表）」与 [docs/ROADMAP.md](ROADMAP.md) 为准：没有未关闭的 M4 必须项；R1 仅为链路验证，不是真素材验收；本轮不改代码、不开新工单。
 
 **2026-12-17 真实样本核对（骨碌碌书 88，前 12 楼）。** 用户给出 <https://www.gululu.world/book/88>；规划方把浏览器已渲染的前 12 楼 DOM 存为 `samples/gululu-book88-floor1-12.html`（约 356 KB，只在本机，`.gitignore` 排除 `samples/`）。真实结构：楼层卡 `div[class*="ContentCard_card"][id="floorN"]`，作者 `[class*="AuthorDetails_infoWrapper"] strong`，正文 `[class*="FloorContent_richText"]`（直接子元素为 `RichTextParagraph_container` 与独立 `img`）；段内有 `RichTextParagraph_inlineCommentNumber`（评论数字）与 `RichTextParagraph_menuBtn`（菜单）。旧 `extractBlocks` 实跑：0 个 `article` → body 兜底 → 1 个楼层、author null；文本混入导航/书名/作者/日期/评论数字/`N条评论`；29 张 asset 里 12 张是头像。**因此做 W4R，已完成并通过 M4。** 另：12 层显示作者全是「王子2326」，页面作者名/头像每层相同；**M4 2026-12-17 判定取消 W5，直接做 W7a。**
 
