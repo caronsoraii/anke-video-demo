@@ -38,7 +38,7 @@
 | W2 | 文本导入的编码与体积 | 无 | 已完成（2026-12-17，M4 复审通过） |
 | W3a | 图片占位节点（数据层） | 无 | 已完成（2026-12-17，M4 审阅通过） |
 | W3b | 图片占位画面与右栏 | W3a | 已完成（2026-12-17，M4 审阅通过） |
-| W3c | 图片占位小修与断言补强（新增） | W3a、W3b 已完成 | 待细化（先于 W4） |
+| W3c | 图片占位小修与断言补强（新增） | W3a、W3b 已完成 | 待派发（先于 W4） |
 | W4 | 单文件 HTML 线性化 | 无（占位符约定见 W3a） | 待派发（W3c 之后） |
 | W5 | 楼层过滤与去噪 | W4 | 纲要 |
 | W6 | 格式区间 | W4 | 纲要 |
@@ -235,6 +235,58 @@ await ok("图片节点右栏只读，不出现可编辑的类型 / 字幕字段"
 **验收**：`npm test` 全部通过、条数不变；`npm run check:ui` 全部通过，比基线多 2 条；因共用脚本，`npm run check:export` 也必须通过（同样多 2 条）。
 
 **完成定义**：上述验收通过；`drawImagePlaceholder` 之外没有改 `renderer.js` 的其他绘制函数。
+
+---
+
+## W3c 图片占位小修与断言补强
+
+**目标**：收口 W3a/W3b 审阅留下的三条非阻塞欠账：编号 `000` 不是图片；时间线 image 卡不再显示「（空段落）」「原文叙事」；用真实画面文字断言锁住占位卡，不再只靠画布哈希。
+
+**依赖**：W3a、W3b 已完成。
+
+**必读**
+- `src/core/parser.mjs` 的 `imageLine`（约 180–185 行，W3a 加的整行分支）。
+- `src/web/app.js` 的 `shotCardLabel`（约 260–271 行）与 `renderTimeline` 的 footer 分支（约 284–294 行）。
+- `tests/parser.test.mjs` 的图片用例（约 184–208 行）。
+- `scripts/check-ui.mjs` 的 W3b 图片占位断言（约 121–132 行）与 `hashCanvas`（约 35 行）。
+
+**允许改动**：`src/core/parser.mjs`、`src/web/app.js`、`tests/parser.test.mjs`、`scripts/check-ui.mjs`。不改 `renderer.js`。
+
+**实施步骤**
+1. `parser.mjs`：把整行图片正则改为 `/^\{\{img:(?!000)(\d{3})\}\}$/`。`{{img:000}}` 不生成 image 节点，与行内占位一致按普通文本保留，不加 warning；001–999 行为不变。
+2. `app.js`：`shotCardLabel` 在最后 fallback 前加 `if (node.kind === "image") return \`图片 {{${node.assetId}}}\`;`；`renderTimeline` 的 footer 最内层 fallback 改为 `node.kind === "image" ? "占位符 · 素材未绑定" : "原文叙事"`。其它类型卡文案不变。
+3. `tests/parser.test.mjs`：追加 1 条：`parseSource("{{img:000}}")` → 不产生 image 节点；有 1 个普通节点；其 `text` 保留 `{{img:000}}`；无新增 warning（可顺带断言锚点）。
+4. `scripts/check-ui.mjs`：保持 W3b 原有两条断言不变，在它们之后、GBK 断言之前加两条。
+   - 在 `page.waitForTimeout(500);`（解析完、点图片卡前，约 124 行后）注入 `fillText` 捕获包装并清空记录；不要还原、不影响 `toDataURL`：
+
+```js
+await page.evaluate(() => {
+  const originalFillText = CanvasRenderingContext2D.prototype.fillText;
+  window.__drawnText = [];
+  CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+    window.__drawnText.push(String(text));
+    return originalFillText.call(this, text, ...args);
+  };
+});
+```
+
+   - 在 W3b 的右栏只读断言之后追加上面两条“图片镜头时间线卡”“图片占位卡真正写入画布文案”断言：
+
+```js
+const imageCardText = (await page.locator(".shot-card.kind-image").innerText()).replace(/\s+/g, " ");
+await ok("图片镜头时间线卡不再显示空段落",
+  imageCardText.includes("图片 {{001}}") &&
+  imageCardText.includes("占位符 · 素材未绑定") &&
+  !imageCardText.includes("（空段落）") &&
+  !imageCardText.includes("原文叙事"));
+const drawnImageText = await page.evaluate(() => (window.__drawnText || []).join("|"));
+await ok("图片占位卡真正写入画布文案",
+  drawnImageText.includes("素材尚未绑定") && drawnImageText.includes("图片占位符"));
+```
+
+**验收**：三条命令都必须通过。派发前基线为 `npm test` 18 条、`npm run check:ui` 16 条、`npm run check:export` 16 条；完成后 `npm test` 19 条（+1）、`npm run check:ui` 18 条（+2，两个新断言名见上）、`npm run check:export` 18 条（同样 +2）。因共用脚本，导出模式也必须跑。
+
+**完成定义**：三条验收全部通过；只改四个允许文件；不改 renderer 或渲染画面；原有断言一条没删没改；`{{img:000}}` 的普通文本不会被当图片上屏也不再触发“素材未绑定”占位。
 
 ---
 
