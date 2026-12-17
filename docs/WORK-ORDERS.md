@@ -46,14 +46,14 @@
 | W7a | 图片文件夹绑定与位置互跳（仍显示占位卡） | W3b、W4、W4R | 已完成（2026-12-17，M4 审阅通过） |
 | W7b | 真实图片预览与导出 | W7a | 已完成（2026-12-17，M4 复审通过） |
 | W7c | 重拆保留图片 src 元信息（R1 回归修复） | W7a、W7b | 已完成（2026-12-17，M4 通过） |
-| R2a | 坏项目全量校验与加载事务（数据安全） | W7c（R1 已通过） | 已展开，待派发（2026-12-17 晚） |
+| R2a | 坏项目全量校验与加载事务（数据安全） | W7c（R1 已通过） | 已完成（2026-12-17 晚，M4 通过） |
 | W8 | 链接取页（参考） | W4 | 纲要 |
 | W9 | 书签脚本（参考） | W4 | 纲要 |
 | M1 系列 | 解析器规则扩展 | 需要真实样本 | 暂缓 |
 
-2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4 → W4R → W7a → W7b → W7c。W4R 后 M4 同意 **取消 W5**（原「只看作者楼层」前提不成立，去噪已由 W4R 吸收）；W7a/W7b/W7c 已完成（本地图片 ID 段匹配 + 手动绑定、真图预览导出、重拆保留 src；绑定只存当前页面会话）；**W6 实测推后**（有效格式约 1%，见 ROADMAP）。**R1 真素材验收已通过（2026-12-17 晚；真实样本 17 张正文图下载到本机、自动匹配 17/17；切 3–5 楼 123.3s 导出与抽帧通过；仅骨碌碌前 12 楼样本）；用户新增后续需求：素材随行拉取 + 多站点（骨碌碌/NGA/贴吧）文本与素材支持，尚未开工。下一张未派（等用户点名），下一张候选 R2 数据安全。** W8/W9 在 R2 之后按需，范围按新需求重议。同一时间只跑一张。
+2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4 → W4R → W7a → W7b → W7c → **R2a**。W4R 后 M4 同意 **取消 W5**（原「只看作者楼层」前提不成立，去噪已由 W4R 吸收）；W7a/W7b/W7c 已完成（本地图片 ID 段匹配 + 手动绑定、真图预览导出、重拆保留 src；绑定只存当前页面会话）；**W6 实测推后**（有效格式约 1%，见 ROADMAP）。**R1 真素材验收已通过（2026-12-17 晚；真实样本 17 张正文图下载到本机、自动匹配 17/17；切 3–5 楼 123.3s 导出与抽帧通过；仅骨碌碌前 12 楼样本）；用户新增后续需求：素材随行拉取 + 多站点（骨碌碌/NGA/贴吧）文本与素材支持，尚未开工。R2a 坏项目校验与事务加载已完成（2026-12-17 晚，M4 通过、无必须项）。下一张未派（等用户点名），下一张候选 R2b（localStorage 配额/保存失败可感知 + W7b binding.broken）。** W8/W9 在 R2 之后按需，范围按新需求重议。同一时间只跑一张。
 
-> 2026-12-17 晚最新状态请以 [docs/HANDOFF.md](HANDOFF.md) 顶部「2026-12-17 晚 R1 真素材验收通过（最新，优先于下方快照）」与 [docs/ROADMAP.md](ROADMAP.md) 为准：没有未关闭的 M4 必须项；R1 真素材验收已通过（骨碌碌）；多站点与素材随行尚未开工；本轮不改代码、不开新工单。
+> 2026-12-17 晚最新状态请以 [docs/HANDOFF.md](HANDOFF.md) 顶部「2026-12-17 晚 R2a 坏项目校验与事务加载通过（最新）」与 [docs/ROADMAP.md](ROADMAP.md) 为准：没有未关闭的 M4 必须项；R1 真素材验收已通过（骨碌碌）；R2a 已完成；多站点与素材随行尚未开工。
 
 **2026-12-17 真实样本核对（骨碌碌书 88，前 12 楼）。** 用户给出 <https://www.gululu.world/book/88>；规划方把浏览器已渲染的前 12 楼 DOM 存为 `samples/gululu-book88-floor1-12.html`（约 356 KB，只在本机，`.gitignore` 排除 `samples/`）。真实结构：楼层卡 `div[class*="ContentCard_card"][id="floorN"]`，作者 `[class*="AuthorDetails_infoWrapper"] strong`，正文 `[class*="FloorContent_richText"]`（直接子元素为 `RichTextParagraph_container` 与独立 `img`）；段内有 `RichTextParagraph_inlineCommentNumber`（评论数字）与 `RichTextParagraph_menuBtn`（菜单）。旧 `extractBlocks` 实跑：0 个 `article` → body 兜底 → 1 个楼层、author null；文本混入导航/书名/作者/日期/评论数字/`N条评论`；29 张 asset 里 12 张是头像。**因此做 W4R，已完成并通过 M4。** 另：12 层显示作者全是「王子2326」，页面作者名/头像每层相同；**M4 2026-12-17 判定取消 W5，直接做 W7a。**
 
@@ -705,6 +705,12 @@ const result = await page.evaluate(async ({ origin, html }) => {
 - 不修 origin.offset、不改 binding.broken、不改 DOM 文案以外的既有 UI 行为、不新增依赖、不重渲染成片。
 
 **完成定义**：校验模块纯函数且硬错误 / 软警告分流按上面执行；`loadProject` 先准备后提交、不可逆副作用后移、提交抛错能回滚；坏项目（文件与本地存档）不改当前项目 / 不清空原值并给出可读提示；三档回归通过（33 / 44 / 22），新增断言与 12 条单测覆盖上述事实。
+
+**实施结果与审阅记录（2026-12-17 晚）**：执行方只改 4 个文件：`src/web/app.js`（+148/−28）、`scripts/check-ui.mjs`（+146）、新建 `src/core/project-validation.mjs`（177 行）、新建 `tests/project-validation.test.mjs`（270 行）。规划方复核时补了一处调用方恢复：`splitSource` 与 `sampleButton` 会在 `loadProject` 前把 `pendingTitle/selectedId/currentShotId` 置 null，现先存 `previousSelection`，失败时恢复三值并保护性 `renderAll()`（只改 app.js，条数未变）。M4 独立复核：校验分流符合清单、不误伤合法项目、只读、`loadProject` 事务与 12 个 state 字段回滚正确、旧绑定 Map 在提交期未动、三个调用点都处理返回值、handleProjectFile 先校验再确认、坏存档不恢复不覆盖、4 条新断言足以证明「旧 state 与绑定不动」、范围 4 文件。**M4 结论：通过，无必须项。** 规划方最终工作树实跑：4 文件 `node --check` 0；`npm test` 37/37；`check:ui` 33/33；`--import` 44/44；`--export` 22/22；真实样本导入仍 2298 字 / 91 镜，validateProject ok 0 warnings；旧 `exports` 演示 JSON（缺 assets）也 ok 0 warnings。
+
+**已知边界（M4 接受，不阻塞）**：`roll.options` 存在但非数组目前只 warn（硬错误枚举是照 M4 清单的字面）；实测会在 renderer.drawChoice 抛错，但被 loadProject 事务捕获、回滚 state 并 toast「项目打开失败，当前项目未改动」，数据安全不受影响；M4 建议下一张顺手补成硬错误。
+
+**M4 非阻塞（未做）**：①「原始存档仍保留」有时效——启动时保留，但用户一旦编辑或点「保存项目」会 `saveLocalNow` 覆盖坏存档；建议另存独立坏存档键 / 加下载原始存档入口 / 至少改文案为「下次修改前」；② `splitSource`/`sampleButton` 的选中恢复只有执行方临时探针、无持久断言，可补 1 条注入 fillRect 后点 `#parseButton` 的断言；③ 重新拆解失败后左栏 `sourceInput` 已是新文本而项目仍是旧的（既有行为），建议失败还原或提示；④ 非骰点节点缺 `raw`/`roll` 也硬拒绝（略严但安全），可按 kind 放宽为软警告；⑤ `node.scene` 未纳入硬错误（未知 scene 的行为未实测，事务兜底）；⑥ prepare 每次 structuredClone 整个项目，长稿多次加载性能待观测；⑦ 下一张可顺手把 `roll.options` 非数组升为硬错误。
 
 ---
 

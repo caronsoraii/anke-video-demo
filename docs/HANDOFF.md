@@ -1,9 +1,17 @@
 # 交接与精简工作流（新对话先读这页）
 
-> 更新：2026-12-17 晚。现状是 M0 可运行基线；导入工单 W1、W2、W3a、W3b、W3c、W4、W4R、W7a、W7b、W7c 已通过验收与 M4 审阅。仓库已公开：<https://github.com/caronsoraii/anke-video-demo>。制作计划见 `docs/ROADMAP.md`：**真实样本已到位（骨碌碌书 88 前 12 楼，只存本机）**；W4R 已通过，**W5 经 M4 同意取消**；W7a 本地图片绑定 + **W7b 真图上屏** + **W7c 重拆保留图片 src 元信息**已完成（绑定仍只存本次页面会话）；**W6 实测推后**（有效格式约 1%）；**R1 真素材验收已通过**（2026-12-17 晚：用真实样本的 17 张正文图（CDN 压缩版，本机保存）→ 自动匹配 17/17；切 3–5 楼 4/4；界面导出 123.3s，抽帧与源图像素比对通过）；**用户新提的后续需求：素材随行（保存 HTML 要连带图片）+ 多站点（骨碌碌/NGA/贴吧文本与素材）支持，未开工**；一次派一张，不铺开 M1–M5。  
+> 更新：2026-12-17 晚。现状是 M0 可运行基线；导入工单 W1、W2、W3a、W3b、W3c、W4、W4R、W7a、W7b、W7c 已通过验收与 M4 审阅。仓库已公开：<https://github.com/caronsoraii/anke-video-demo>。制作计划见 `docs/ROADMAP.md`：**真实样本已到位（骨碌碌书 88 前 12 楼，只存本机）**；W4R 已通过，**W5 经 M4 同意取消**；W7a 本地图片绑定 + **W7b 真图上屏** + **W7c 重拆保留图片 src 元信息**已完成（绑定仍只存本次页面会话）；**W6 实测推后**（有效格式约 1%）；**R1 真素材验收已通过**（2026-12-17 晚：用真实样本的 17 张正文图（CDN 压缩版，本机保存）→ 自动匹配 17/17；切 3–5 楼 4/4；界面导出 123.3s，抽帧与源图像素比对通过）；**R2a 坏项目校验与事务加载已通过验收与 M4**（2026-12-17 晚；硬错拒 / 软警告两级、loadProject 先准备后提交且异常回滚、坏存档不覆盖并提示）；**用户新提的后续需求：素材随行（保存 HTML 要连带图片）+ 多站点（骨碌碌/NGA/贴吧文本与素材）支持，未开工**；下一张候选 R2b（localStorage 配额/保存失败提示 + binding.broken）；一次派一张，不铺开 M1–M5。  
 > 给接手的助手：**默认只先读本页 + 用户这一轮的新要求**。不用通读 README、数据契约、进程长文、旧对话或全部截图；需要哪一项再用 `rg`/`read` 取那几行。本页是唯一最小上下文入口。
 
-## 2026-12-17 晚 R1 真素材验收通过（最新，优先于下方快照）
+## 2026-12-17 晚 R2a 坏项目校验与事务加载通过（最新）
+
+- **做了什么（4 文件）**：新建 `src/core/project-validation.mjs`，纯函数 `validateProject(project)` → `{ok, errors, warnings}`（带 path 的中文 message，不 mutate）。**硬错误拒绝**：顶层/schema/nodes 非数组、缺 source / source.text 非字符串、节点非对象 / id 缺失·空串·重复 / kind 未知 / text·raw 非字符串 / 锚点非有限·为负·倒置·越界、roll 非 null 或对象 / notation 非空串 / sides 有限 / check 对象或空、assets 非数组或元素非对象、theme/cover/export/meta 非对象、warnings 非数组、title/subtitle 非字符串。**软警告放行**：raw≠source.text.slice、kind 与 roll 不匹配、roll 证据字段缺、未知顶层字段、有 image 节点却缺 assets。
+- **事务**：`loadProject` 现在先 validate → `structuredClone`→normalize→deriveTimeline（准备），全过才提交；提交期（含 renderAll）抛错则 `Object.assign` 恢复旧 12 个 state 字段（含 imageBindings/imageElements/bindingTargetId）、`context.reset()` 后 `renderAll()` 重绘旧画面、toast、不 scheduleSave；旧 blob URL 的 revoke 与绑定 clear 后移到成功渲染之后。`splitSource` / `sampleButton` 的预清零 `selectedId/currentShotId/pendingTitle` 在失败时也恢复并重绘（规划方复核补的）。`handleProjectFile` 先 validate 再 `askDiscardEdits`，错误 toast（前 3 条 + 总数 + 当前项目未改动）→ 不改 state/localStorage/绑定；`loadSaved` 坏存档不恢复、回退示例、toast「本地存档有问题，已载入示例；原始存档仍保留。」且不覆盖原 localStorage raw；软警告可加载并 toast。
+- **验证（最终工作树实跑）**：`node --check` 4 文件 0；`npm test` **37/37**（新增 `tests/project-validation.test.mjs` 12 条）；`check:ui` **33/33**、`--import` **44/44**（新增 4 条 R2a 断言：软警告、坏 kind 不改 state/绑定、fillRect 注入提交抛错回滚并重绘、新 context 坏存档不覆盖）；`--export` **22/22**；旧 W1/W7c 断言仍过。真实样本导入仍 2298 字 / 91 镜、validate 0 errors 0 warnings；旧 `exports` 演示 JSON（缺 assets）也 0/0。**M4 复审：通过，无必须项。**
+- **边界（M4 接受）**：`roll.options` 存在但非数组目前只软警告；实测 renderer.drawChoice 会抛 TypeError，但被 loadProject 事务捕获回滚并 toast，数据不坏；下一张可顺手升为硬错误。**M4 非阻塞（未做，全文见 WORK-ORDERS R2a 节）**：坏存档只在下次修改前保留（建议另存独立键/加下载原始存档入口或改文案）；splitSource/sampleButton 恢复只有临时探针无持久断言；重拆失败时左栏 sourceInput 已是新文本而项目是旧的（既有行为）；非骰点节点缺 raw/roll 也硬拒略严；node.scene 未校验；prepare 每次 structuredClone 长稿性能待观测。
+- **下一张候选**：**R2b「localStorage 配额 / 自动保存失败可感知 + W7b binding.broken」**（已与 M4 同意先 R2a 后 R2b；origin.offset 另起小单，不混入）；用户新提的素材随行 / 多站点仍后置。本轮未做 R2b、未改 origin.offset/binding.broken。
+
+## 2026-12-17 晚 R1 真素材验收通过（当天较早，优先于更下方快照）
 
 - **素材怎么来的**：用户授权我自行取得真实素材。按已保存 HTML 中 17 个正文图 `src` 用 Node `fetch`（带 `Referer: https://www.gululu.world/book/88`）下载到本机 `samples/gululu-book88-real-images/`（`.gitignore` 的 `samples/` 排除，不入库）；清单 `samples/gululu-book88-real-images-manifest.json`。共 17 张：1 张 JPEG + 16 张 WebP，natural 尺寸 277×255–580×917，合计 574,430 字节；是页面 CDN 返回的压缩版（`900:900:q30` webp 模板），不是原作者上传原图。未再抓楼层、未下载头像等其它图片。文件名就是 `imageMatchKey + 原扩展名`。
 - **验收结果（17 项检查全过）**：
@@ -65,7 +73,7 @@
 
 ### 下一步建议（真素材验收后，等用户点名再派工单）
 
-1. 下一张候选从 **R2 数据安全** 起（坏节点先全量校验、失败不改 state/可回滚；localStorage 配额/自动保存失败可感知提示）；可把 `binding.broken` 与 `origin.offset` 作为同批最优先的小修件，但一次一张、经用户确认再派。
+1. **R2a 已完成（2026-12-17 晚，M4 通过）**。下一张候选 **R2b「localStorage 配额/自动保存失败可感知 + W7b binding.broken」**；`origin.offset` 另起小单（M4 不建议混进 R2a）。一次一张、经用户确认再派。
 2. 用户新提的两项后续需求（**素材随行拉取**；**NGA / 贴吧文本+素材支持**）已记入 ROADMAP/WORK-ORDERS/账本；先按各自真实样本拆工单再排期，不默认与 R2 并行，开工前需取 NGA/贴吧真实样本核对 DOM、登录要求与图片形态。
 3. W6 继续推后；W8/W9 原「链接取页/书签脚本」的范围需按新需求重议；M1–M5 不全面铺开；不报工期/百分比。
 4. 新接手只读本页顶部最新节；下方为当天时间线与原检查单，有冲突以最新节为准。

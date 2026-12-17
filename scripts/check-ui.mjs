@@ -31,6 +31,7 @@ page.on("console", (message) => { if (message.type() === "error") errors.push(me
 page.on("dialog", (dialog) => dialog.accept());
 
 let passed = 0;
+let r2aBadArchiveRaw = null;
 async function ok(name, condition) {
   if (!(await condition)) throw new Error(`断言失败：${name}`);
   passed += 1;
@@ -296,6 +297,89 @@ try {
     await ok("打开后的项目与上传的 JSON 逐字段相同（节点、骰值、皮肤、时长都还原）",
       JSON.stringify(reopened) === JSON.stringify(savedProject));
 
+    const warningProject = structuredClone(savedProject);
+    warningProject.futureField = { note: "前向兼容" };
+    await page.locator("#projectInput").setInputFiles({
+      name: "软警告项目.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(warningProject), "utf8")
+    });
+    await page.waitForTimeout(500);
+    const warningToast = await page.locator("#toastStack").innerText();
+    await ok("R2a 软警告项目可以正常打开并给出提示",
+      (await page.locator("#headerTitle").innerText()) === savedProject.title &&
+      (await page.locator("#sourceInput").inputValue()) === savedProject.source.text &&
+      warningToast.includes("提示") &&
+      warningToast.includes("futureField"));
+
+    // 复原正常项目，让下一条断言有干净的旧状态。
+    await page.locator("#projectInput").setInputFiles({
+      name: "自检项目.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(savedProject), "utf8")
+    });
+    await page.waitForTimeout(500);
+    const rollbackBefore = {
+      source: await page.locator("#sourceInput").inputValue(),
+      stored: await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1")),
+      title: await page.locator("#headerTitle").innerText(),
+      shots: await page.locator(".shot-card").count(),
+      canvas: await hashCanvas()
+    };
+    await page.evaluate(() => {
+      window.__r2aOriginalFillRect = CanvasRenderingContext2D.prototype.fillRect;
+      window.__throwInRender = true;
+      window.__r2aThrew = false;
+      window.__r2aRollbackDraws = 0;
+      CanvasRenderingContext2D.prototype.fillRect = function (...args) {
+        if (window.__throwInRender) {
+          window.__throwInRender = false;
+          window.__r2aThrew = true;
+          throw new Error("R2a 自检注入：提交时渲染失败");
+        }
+        if (window.__r2aThrew) window.__r2aRollbackDraws += 1;
+        return window.__r2aOriginalFillRect.apply(this, args);
+      };
+    });
+    const throwProject = structuredClone(savedProject);
+    throwProject.title = "R2a 事务回滚自检（不应提交）";
+    await page.locator("#projectInput").setInputFiles({
+      name: "渲染抛错项目.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(throwProject), "utf8")
+    });
+    await page.waitForTimeout(500);
+    const rollbackToast = await page.locator("#toastStack").innerText();
+    const rollbackInjected = await page.evaluate(() => ({ threw: window.__r2aThrew, draws: window.__r2aRollbackDraws }));
+    const rollbackAfter = {
+      source: await page.locator("#sourceInput").inputValue(),
+      stored: await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1")),
+      title: await page.locator("#headerTitle").innerText(),
+      shots: await page.locator(".shot-card").count(),
+      canvas: await hashCanvas()
+    };
+    await page.evaluate(() => {
+      CanvasRenderingContext2D.prototype.fillRect = window.__r2aOriginalFillRect;
+      delete window.__r2aOriginalFillRect;
+      delete window.__throwInRender;
+      delete window.__r2aThrew;
+      delete window.__r2aRollbackDraws;
+    });
+    await ok("R2a 提交渲染抛错时回滚旧项目并重新绘制",
+      rollbackToast.includes("项目打开失败") &&
+      rollbackToast.includes("当前项目未改动") &&
+      rollbackInjected.threw === true &&
+      rollbackInjected.draws > 0 &&
+      rollbackAfter.source === rollbackBefore.source &&
+      rollbackAfter.stored === rollbackBefore.stored &&
+      rollbackAfter.title === rollbackBefore.title &&
+      rollbackAfter.shots === rollbackBefore.shots &&
+      rollbackAfter.canvas === rollbackBefore.canvas);
+
+    const badArchiveProject = structuredClone(savedProject);
+    badArchiveProject.nodes[0].kind = "坏类型";
+    r2aBadArchiveRaw = JSON.stringify(badArchiveProject);
+
     // W7a 图片绑定：只用自制骨碌碌式 HTML 夹具，不读 samples/ 下的真实样本。
     const bindingHtml = `<!doctype html>
 <html lang="zh-CN">
@@ -402,6 +486,35 @@ try {
       JSON.stringify(boundStored) === JSON.stringify(importedBinding) &&
       !JSON.stringify(boundStored).includes("blob:") &&
       !JSON.stringify(boundStored).includes("手动选图.png"));
+
+    const beforeBadUpload = {
+      source: await page.locator("#sourceInput").inputValue(),
+      stored: await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1")),
+      shots: await page.locator(".shot-card").count(),
+      bindCount: await page.locator("#imageBindCount").innerText(),
+      thumbs: await page.locator(".image-bind-thumb").count(),
+      bindHtml: await page.locator("#imageBindList").innerHTML(),
+      errors: errors.length
+    };
+    const badProject = structuredClone(boundStored);
+    badProject.nodes[0].kind = "坏类型";
+    await page.locator("#projectInput").setInputFiles({
+      name: "坏项目.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(badProject), "utf8")
+    });
+    await page.waitForTimeout(500);
+    const badToast = await page.locator("#toastStack").innerText();
+    await ok("R2a 上传含坏节点的项目被拒且当前项目、时间线、绑定、本地存储均不变",
+      badToast.includes("错误") &&
+      badToast.includes("nodes[0].kind") &&
+      (await page.locator("#sourceInput").inputValue()) === beforeBadUpload.source &&
+      (await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1"))) === beforeBadUpload.stored &&
+      (await page.locator(".shot-card").count()) === beforeBadUpload.shots &&
+      (await page.locator("#imageBindCount").innerText()) === beforeBadUpload.bindCount &&
+      (await page.locator(".image-bind-thumb").count()) === beforeBadUpload.thumbs &&
+      (await page.locator("#imageBindList").innerHTML()) === beforeBadUpload.bindHtml &&
+      errors.length === beforeBadUpload.errors);
   }
   const beforeImage = await hashCanvas();
   await page.locator("#sourceInput").fill("# 占位自检\n\n雨下了整晚。\n{{img:001}}");
@@ -452,6 +565,39 @@ try {
   await ok("非文本文件被拒绝且不改动原文",
     (await page.locator("#sourceInput").inputValue()).includes("年糕：测试") &&
     (await page.locator("#toastStack").innerText()).includes("这看起来不是文本文件"));
+  if (!withExport) {
+    const startupContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await startupContext.addInitScript(({ storageKey, raw }) => {
+      if (location.protocol === "http:" || location.protocol === "https:") {
+        try {
+          localStorage.setItem(storageKey, raw);
+        } catch {
+          // 自检环境若禁用了存储，就让后续断言明确失败。
+        }
+      }
+    }, { storageKey: "dice-reel-demo-project-v1", raw: r2aBadArchiveRaw });
+    const startupPage = await startupContext.newPage();
+    const startupErrors = [];
+    startupPage.on("pageerror", (error) => startupErrors.push(error.message));
+    await startupPage.goto(origin + "/", { waitUntil: "networkidle" });
+    await startupPage.waitForTimeout(500);
+    const startupState = {
+      source: await startupPage.locator("#sourceInput").inputValue(),
+      title: await startupPage.locator("#headerTitle").innerText(),
+      toast: await startupPage.locator("#toastStack").innerText(),
+      stored: await startupPage.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1")),
+      canvasVisible: await startupPage.locator("#previewCanvas").isVisible()
+    };
+    await startupContext.close();
+    await ok("R2a 启动时遇坏存档不恢复、不覆盖并提示用户",
+      startupState.source.includes("雾港的雨") &&
+      startupState.title.includes("雾港夜班邮局") &&
+      startupState.toast.includes("本地存档有问题") &&
+      startupState.toast.includes("原始存档仍保留") &&
+      startupState.stored === r2aBadArchiveRaw &&
+      startupState.canvasVisible &&
+      startupErrors.length === 0);
+  }
   await ok("整个回归期间页面无脚本错误", errors.length === 0);
   console.log(`界面回归完成：${passed} 项通过${withExport ? "（含真实短导出）" : ""}。`);
 } finally {

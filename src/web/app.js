@@ -4,6 +4,7 @@ import { autoDuration, deriveTimeline, formatTime, nodeDuration, shotAt } from "
 import { drawFrame } from "./renderer.js";
 import { extractBlocks, linearize } from "../core/html-blocks.js";
 import { matchImageNames } from "../core/image-bindings.js";
+import { validateProject } from "../core/project-validation.mjs";
 
 const STORAGE_KEY = "dice-reel-demo-project-v1";
 const $ = (selector) => document.querySelector(selector);
@@ -62,6 +63,15 @@ function toast(message, type = "info") {
   }, 3800);
 }
 
+function issueList(issues, limit = 3) {
+  const shown = issues.slice(0, limit).map((item) => `${item.path}：${item.message}`).join("；");
+  return `${shown}${issues.length > limit ? "；……" : ""}`;
+}
+
+function toastProjectErrors(errors) {
+  toast(`项目有错误，不能打开；当前项目未改动：${issueList(errors)}（共 ${errors.length} 条）`, "error");
+}
+
 function normalizeProject(project) {
   if (!project.theme) project.theme = { style: "novel" };
   if (!["novel", "collage"].includes(project.theme.style)) project.theme.style = "novel";
@@ -102,13 +112,33 @@ function scheduleSave() {
 }
 
 function loadSaved() {
+  let raw;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const project = JSON.parse(raw);
-    if (!project || project.schema !== "dice-reel.project/0.1" || !Array.isArray(project.nodes)) return null;
-    return normalizeProject(project);
+    raw = localStorage.getItem(STORAGE_KEY);
   } catch {
+    return null;
+  }
+  if (!raw) return null;
+  let project;
+  try {
+    project = JSON.parse(raw);
+  } catch {
+    toast("本地存档有问题，已载入示例；原始存档仍保留。", "error");
+    return null;
+  }
+  const validation = validateProject(project);
+  if (!validation.ok) {
+    toast(`本地存档有问题，已载入示例；原始存档仍保留。${issueList(validation.errors, 2)}（共 ${validation.errors.length} 条）`, "error");
+    return null;
+  }
+  try {
+    const normalized = normalizeProject(project);
+    if (validation.warnings.length) {
+      toast(`已恢复本地存档，但有提示：${issueList(validation.warnings)}（共 ${validation.warnings.length} 条）`, "warn");
+    }
+    return normalized;
+  } catch (error) {
+    toast(`本地存档有问题，已载入示例；原始存档仍保留。${error?.message || String(error)}`, "error");
     return null;
   }
 }
@@ -143,29 +173,84 @@ function preferredNodeId(project) {
 }
 
 function loadProject(project, { preserveHistory = false } = {}) {
-  for (const binding of state.imageBindings.values()) {
+  const validation = validateProject(project);
+  if (!validation.ok) {
+    toastProjectErrors(validation.errors);
+    return false;
+  }
+  let preparedProject;
+  let preparedTimeline;
+  try {
+    preparedProject = normalizeProject(structuredClone(project));
+    preparedTimeline = deriveTimeline(preparedProject);
+  } catch (error) {
+    toast(`项目打开失败，当前项目未改动：${error?.message || String(error)}`, "error");
+    return false;
+  }
+
+  const previous = {
+    project: state.project,
+    timeline: state.timeline,
+    selectedId: state.selectedId,
+    currentShotId: state.currentShotId,
+    time: state.time,
+    undoStack: state.undoStack,
+    redoStack: state.redoStack,
+    dirtyEdits: state.dirtyEdits,
+    lastEditKey: state.lastEditKey,
+    lastEditTime: state.lastEditTime,
+    imageBindings: state.imageBindings,
+    imageElements: state.imageElements,
+    bindingTargetId: state.bindingTargetId
+  };
+  const previousSourceText = sourceInput.value;
+  try {
+    state.project = preparedProject;
+    state.timeline = preparedTimeline;
+    // 新项目先用自己的空绑定表渲染；旧 Map 与 blob URL 在提交成功前保持原样。
+    state.imageBindings = new Map();
+    state.imageElements = new Map();
+    state.bindingTargetId = null;
+    if (!preserveHistory) {
+      state.undoStack = [];
+      state.redoStack = [];
+      state.dirtyEdits = false;
+      state.lastEditKey = null;
+    }
+    const wanted = nodeById(state.selectedId)?.id || preferredNodeId(state.project);
+    state.selectedId = wanted;
+    const shot = wanted ? shotForNode(wanted) : state.timeline.shots[0];
+    state.time = shot ? revealTimeForShot(shot) : 1.4;
+    state.currentShotId = shotAt(state.timeline, state.time).id;
+    sourceInput.value = state.project.source?.text || "";
+    updateSourceCount();
+    renderAll();
+  } catch (error) {
+    Object.assign(state, previous);
+    sourceInput.value = previousSourceText;
+    updateSourceCount();
+    try {
+      const context = canvas.getContext("2d");
+      if (typeof context.reset === "function") context.reset();
+      else canvas.width = canvas.width;
+      renderAll();
+    } catch {
+      // 回滚重绘若仍失败，也保留旧状态并报告本次打开失败，不让异常逃出事务。
+    }
+    toast(`项目打开失败，当前项目未改动：${error?.message || String(error)}`, "error");
+    return false;
+  }
+
+  for (const binding of previous.imageBindings.values()) {
     if (binding?.url) URL.revokeObjectURL(binding.url);
   }
-  state.imageBindings.clear();
-  state.imageElements.clear();
-  state.bindingTargetId = null;
-  state.project = normalizeProject(project);
-  state.timeline = deriveTimeline(state.project);
-  if (!preserveHistory) {
-    state.undoStack = [];
-    state.redoStack = [];
-    state.dirtyEdits = false;
-    state.lastEditKey = null;
-  }
-  const wanted = nodeById(state.selectedId)?.id || preferredNodeId(state.project);
-  state.selectedId = wanted;
-  const shot = wanted ? shotForNode(wanted) : state.timeline.shots[0];
-  state.time = shot ? revealTimeForShot(shot) : 1.4;
-  state.currentShotId = shotAt(state.timeline, state.time).id;
-  sourceInput.value = state.project.source?.text || "";
-  updateSourceCount();
-  renderAll();
+  previous.imageBindings.clear();
+  previous.imageElements.clear();
   scheduleSave();
+  if (validation.warnings.length) {
+    toast(`项目已打开，但有提示：${issueList(validation.warnings)}（共 ${validation.warnings.length} 条）`, "warn");
+  }
+  return true;
 }
 
 /* ================================ 左栏 ================================ */
@@ -909,10 +994,25 @@ function splitSource(text, fallbackTitle = null, { skipConfirm = false, imageAss
       height: asset?.height ?? null
     };
   });
+  const previousSelection = {
+    pendingTitle: state.pendingTitle,
+    selectedId: state.selectedId,
+    currentShotId: state.currentShotId
+  };
   state.pendingTitle = null;
   state.selectedId = null;
   state.currentShotId = null;
-  loadProject(project);
+  if (!loadProject(project)) {
+    state.pendingTitle = previousSelection.pendingTitle;
+    state.selectedId = previousSelection.selectedId;
+    state.currentShotId = previousSelection.currentShotId;
+    try {
+      renderAll();
+    } catch {
+      // loadProject 已给出失败提示；重绘失败不再向事件回调抛错。
+    }
+    return;
+  }
   const rolls = project.nodes.filter((n) => n.roll).length;
   if (project.warnings.length) {
     toast(`已拆出 ${project.nodes.length} 段、${rolls} 条骰点；另有 ${project.warnings.length} 处写法待人工核对，已保留原文。`, "warn");
@@ -992,8 +1092,13 @@ async function handleProjectFile(file) {
     toast("这不是骰幕项目文件", "warn");
     return;
   }
+  const validation = validateProject(project);
+  if (!validation.ok) {
+    toastProjectErrors(validation.errors);
+    return;
+  }
   if (!askDiscardEdits("打开项目")) return;
-  loadProject(project);
+  if (!loadProject(project)) return;
   toast(`已打开项目《${state.project.title}》：${state.project.nodes.length} 段内容。`, "success");
 }
 
@@ -1211,11 +1316,26 @@ function bindEvents() {
   $("#sampleButton").addEventListener("click", () => {
     if (!askDiscardEdits("载入原创示例《雾港夜班邮局》")) return;
     const style = state.project.theme?.style || "novel";
+    const previousSelection = {
+      pendingTitle: state.pendingTitle,
+      selectedId: state.selectedId,
+      currentShotId: state.currentShotId
+    };
     state.selectedId = null;
     state.currentShotId = null;
     state.pendingTitle = null;
     const project = parseSource(DEMO_TEXT, { style });
-    loadProject(project);
+    if (!loadProject(project)) {
+      state.pendingTitle = previousSelection.pendingTitle;
+      state.selectedId = previousSelection.selectedId;
+      state.currentShotId = previousSelection.currentShotId;
+      try {
+        renderAll();
+      } catch {
+        // loadProject 已给出失败提示；重绘失败不再向事件回调抛错。
+      }
+      return;
+    }
     toast("已载入原创示例《雾港夜班邮局》：2 条骰点，13 段内容。", "success");
   });
   $("#saveButton").addEventListener("click", downloadProjectJson);
