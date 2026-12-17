@@ -50,6 +50,7 @@
 | R2b | 自动保存失败可感知 + 图片解码失败状态 | R2a | 已完成（2026-12-17 晚，M4 通过） |
 | W4b | HTML 线性化 origin.offset 去字符串搜索（契约正确性小修） | W4R、R2b | 已完成（2026-12-17 晚，M4 通过、无必须项） |
 | W7d | 本地图片绑定持久化到 IndexedDB（素材随行前置） | W7c、R2b | 已完成（2026-12-17 晚，M4 通过） |
+| W7e | 导出带图项目包（客户端 ZIP store，零依赖） | W7d | 已展开，待派发（2026-12-17 晚） |
 | W8 | 链接取页（参考） | W4 | 纲要 |
 | W9 | 书签脚本（参考） | W4 | 纲要 |
 | M1 系列 | 解析器规则扩展 | 需要真实样本 | 暂缓 |
@@ -853,6 +854,60 @@ const result = await page.evaluate(async ({ origin, html }) => {
 - 独立复核：`page.reload` 后恢复确为 IndexedDB，不靠内存 state；localStorage 里仍无 `imageData`/`data:image`；刷新或重拆不再要求重选同一 src key；R2a 提交渲染抛错回滚后旧绑定/画面仍在（现有 rollback 断言 + 若需补验证可用探针）；坏图/超限/配额失败不覆盖旧缓存（重载回到上次成功图），显式 unbind/清除后不复活。
 
 **完成定义**：刷新页面与换同 src HTML/重拆自动按 key 恢复；File/Blob 存 IndexedDB、不写项目存储；来源标签可见且 session-only 标「未写入缓存」；20MB/300MB 限制+IDB 配额失败可读提示；失败不覆盖旧成功缓存；清除按钮二次确认归零；R2a 回滚不被破坏；45/43/55/22 全过且旧断言保持。**（M4 计划审阅的 3 条必须项已并入：失败不清旧 key、D 不证明超限会话可用、init 同步先渲染再异步追补/IDB 不可用降级；原 5 条断言与总数 42/54 已获同意，复审后按必须项加 F 时序回归，最终 43/55。）**
+
+---
+
+## W7e 导出带图项目包（客户端 ZIP store，零依赖）
+
+**目标**：在项目工具栏加「导出带图项目包」：点一下把当前项目 JSON、manifest 和当前已绑定可用图片的原始字节装进一个 `.zip` 下载，供离线备份/带图转移。**只做导出**；解包导入另开 W7f，不下载远程 src（仍要先向用户确认版权/隐私口径），不 deflate 压缩、不引依赖、不服务端打包、不目录选择器。这是素材随行的第二小单。
+
+**基线（2026-12-17 晚，HEAD `d6ed107`，main=origin/main，工作树干净）**：`npm test` **45/45**、`check:ui` **43/43**、`--import` **55/55**、`--export` **22/22**。环境同前：`mcp__python__run_code` subprocess + `TEMP/TMP/TMPDIR=D:\DSworkspace\.tmp-tests`；`--export` 全跑约 4 分钟日志轮询。用户说「继续」后 M4 已于 2026-12-17 晚定向 W7e（回信原文见会话）。
+
+**M4 已定口径（必须遵守）**：
+- 编号 **W7e**，只做 `.zip` 导出；**W7f 导入包**另开；**远程拉取需先向用户确认**，不在本单。
+- **客户端生成 .zip，零新依赖，ZIP store（method 0）**；不采用 `showDirectoryPicker`。包内**每一个条目名只用 ASCII**（不要靠 UTF-8 flag bit 11）；外层下载文件名可中文 `骰幕素材包-<净化标题>.zip`。
+- 布局固定：
+  ```
+  dice-reel-bundle/
+    project.json
+    manifest.json
+    assets/<assetId>-<safeKey>.<ext>
+  ```
+  `project.json` 必须与「保存项目」下载的 JSON **逐字一致**（复用同一个 `JSON.stringify(state.project, null, 2)`，无尾换行也可，只要逐字）；它不得含 `imageData`、绑定字段、缓存元数据。manifest 也不能塞原始 HTML/localStorage/IndexedDB 结构/服务端数据。**必须在导出函数入口第一行同步捕获** `const projectJson = JSON.stringify(state.project, null, 2)`（以及 plan 所需的 project schema/title、assets/missing 映射快照）；后续异步分块读图/CRC 全程只使用这个字符串与已捕获的快照，不再读 `state.project`，避免用户异步期间编辑导致包内 JSON 与 manifest 的 src/size 不一致。
+- 图片写 `binding.file`（File/Blob）的**原始字节**，不转 base64；不写回项目 JSON。只取当前 `state.imageBindings` 里**非 broken、有 file** 的绑定（W7d 恢复出来的 binding 也带 file，不必重读 IndexedDB）。
+- **缺图/坏图允许导出 + 警告，不拦**：`manifest.missing` 按项目图片首次出现顺序列 `{id,key,reason}`，reason 只能取「未绑定」「解码失败」「无本地文件」；同 assetId 的重复节点只列一次。toast 要含 `有 N 张图片未能随包`（N>0）。全绑定时正常成功 toast。没有图片的项目也应能导出（assets/missing 空）。
+- manifest 至少：
+  ```json
+  {
+    "format": "dice-reel.bundle/1",
+    "createdAt": "ISO 时间字符串",
+    "project": { "schema": "...", "title": "..." },
+    "assets": [
+      { "id": "001", "key": "...", "path": "dice-reel-bundle/assets/001-...png",
+        "originalName": "...", "type": "image/png", "size": 123, "src": "..." }
+    ],
+    "missing": [ { "id": "002", "key": "...", "reason": "未绑定" } ]
+  }
+  ```
+  `key = imageMatchKey(asset?.src)`（可为 null；不要拿 assetId 当 key）；`path` 为 ZIP 完整条目名（与 namelist 完全一致），其余字段按实际。assets 只列真的入包的图，顺序按项目图片首次出现。manifest 本身 UTF-8 JSON。**给 W7f 的契约**：未来导入必须校验 manifest.path 与实际 zip 条目名**逐字相等**且通过安全校验（不含 `..`、不以 `/` 开头、无盘符、无反斜杠），不得直接拿 manifest 的 path 拼文件路径；W7e 本单不实现导入。
+- **安全文件名（必须项 1）**：`imageMatchKey` 可返回危险 key（如 `https://x/a/%2e%2e%2f%2e%2e%2fetc%2fpasswd.png` → `../../etc/passwd`）。必须做 `safeBundleKey`：仅保留 ASCII `[a-z0-9._-]`，其它（含 `/`、`\`、`:`、空格、非 ASCII、空）→ `_`；连续 `_` 合法化成单 `_`，连续 `..` 也要消除（`..`→`_` 或删，绝不能在最终 entry path 出现 `..` 路径段）；去掉首尾 `._-`；空 key → `image`；上限 **64** 字符，超长截断成前 55 + `-` + **8 位哈希**（可用 FNV-1a 32 位 hex 对原 key，防同前缀碰撞）。path 前缀 `<assetId>-` 保证不同 asset 同名不冲突；assetId 用 schema 的 000–999；若理论上仍撞最终 path 要报错/加序号兜底，绝不生成重复 ZIP 条目。**扩展名 fallback 链明确按顺序 `file.type` → 原文件名扩展名 → `.bin`**（白名单如 png/jpg/jpeg/webp/gif/bmp/svg/avif/ico/tif/tiff，白名单外一律 `.bin`，不能因未知扩展就跳过该图；从 IndexedDB 恢复的 binding `file.type` 可能为空，要回退原名/record.type，别把正常图错标 `.bin`），最终小写 ASCII。文件名字符串不得含路径分隔/控制字/中文。**必须测**：`../`、`%2e%2e%2f`、超长、空 key、非 ASCII、两个 asset 净化后同 key 仍路径唯一、无 file.type 时原名推断、扩展名非法回退 `.bin`。
+- **保留 W7a 可匹配性（必须项 7）**：对本来就能被 W7a 匹配的安全 key（只含 `[a-z0-9._-]`、无 `..`、长度不超 64，真实样本 key 是 36–40 位），`safeBundleKey(key)` 必须原样保留它，所以 `001-<key>.png` 解压后放同一文件夹，W7a「选择图片文件夹」的 `includes(key)` 仍自动命中；`manifest.key` 始终是原精确 key（危险/超长 key 只安全化文件名、不保证 W7a 自动匹配，不能改 W7a 口径/不能为可匹配破坏安全）。这个边界写进 DATA-CONTRACT 和测试。
+- **体积/内存**：客户端 store ZIP 无压缩。**总入包图片文件 size 上限 400 MB**（建议 `400*1024*1024`；没图片也能导出）；超限在构建前拒绝，toast 可读（含 `400 MB` 和未生成），不改变状态。计算 CRC 要对 `file.slice(offset,end)` **分块**顺序读（如 1 MiB 一块）后释放，不可一次 `await file.arrayBuffer()` 全量读图；构 Blob 时用 `new Blob(parts)` 拼原 File/Blob 引用，不把全部图片拷进 JS 内存；ZIP 无 Zip64 需求（<=400MB）。读文件/构造 Blob/下载抛错都 catch → 可读 toast；不用假装可检测浏览器拦截（抛错路径提醒即可）。
+- **入口/交互**：`src/web/index.html` 的顶部 `.top-actions` 中，与 `#saveButton` 并排加 `<button ... id="saveBundleButton">导出带图项目包</button>`，不要放导出视频弹窗；与「保存项目」并存且不改后者行为。按钮点击时 `download = "骰幕素材包-<净化标题>.zip"`（标题净化与保存 JSON 一致）、blob type `application/zip`、anchor 下载后移除并 revoke（可像现有保存一样 1500ms）。建议按钮有 busy 锁防连点，完成后恢复。**导出包全程只读：不写 localStorage、不写 IndexedDB、不改 `state.project` / `state.imageBindings` / imageElements、不发网络请求、不上传**（注意不要调 `saveLocalNow`；「保存项目」才写）。W7e 导出只读当前内存绑定，不把状态改成已保存/不载入 W7f，所以 W7d A~F 依赖的 IDB 记录数/绑定数不受影响。
+- **ZIP 正确性**：零依赖手写 standard ZIP store（local file header / central directory / EOCD，method=0，CRC32 IEEE 多项式已知值 `"123456789"→0xCBF43926`、空输入 0），条目全 ASCII 用通用 flag 0 即可（不要设 bit11）；ZIP 应有正确 CRC、压缩/未压缩 size 相等、文件名、offset。`crc32` 应能连续 feed 分块；测试用自写解析/往返验证条目名、字节、CRC/大小。
+
+**允许改动**：`src/web/app.js`、`src/web/index.html`、必要时 `src/web/styles.css`、新增纯模块（建议 `src/core/zip-store.js` 与 `src/core/project-bundle.js`，或等价命名）、新增单测（`tests/zip-store.test.mjs`、`tests/project-bundle.test.mjs` 或合并）、`scripts/check-ui.mjs`、`docs/DATA-CONTRACT.md`。不新增依赖/包、不碰 renderer/server/导出视频/缓存写入、不修 W7f/远程。README/HANDOFF/ROADMAP/WORK-ORDERS 后补由规划方做。
+
+**验收**
+1. **单测（新增 5 条，目标 `npm test` 50/50）**：建议 5 条正好为：① CRC32 已知向量 + 连续分块与一次算相等；② `buildStoredZip` 用 2–3 个 ASCII 条目（含二进制、空文件）→ 解包往返，条目名/原始字节/CRC/大小/method=0 都对，且拒绝非 ASCII/绝对路径/`..`/重名条目；③ `safeBundleKey` 普通、`../`、`%2e%2e%2f`、危险字符/非ASCII/空 key 的净化 + 无路径穿越 + 无 `..`；④ 超长 64 截断+8位hash（两个长 key 不同）、两个 asset 前缀唯一、扩展名白名单/未知 `.bin`、普通 key 原样保留并可用于 `matchImageNames` 自动匹配；⑤ manifest/plan：混合“有效绑定 / 未绑定 / 解码失败 / 无本地文件 / 重复 assetId”只列一次、顺序、字段、project 快照未被 mutate、总大小超 400MB 被拒（纯函数测）。若测试数分组不同，最终总增 4–5 条、总 49–50 也可，但四项覆盖必须全。**不新增依赖**。
+2. **check-ui（新增恰好 2 条 → `check:ui` 45、`--import` 57，`--export` 22 不变）**（都在 `if (!withExport)` 内）：
+   - **缺图**：在 W7c 重拆断言后、`bindingFolder` 文件夹绑定前（此时 bindingHtml 已导入/重拆、2 张图 0/2 未绑定），点 `#saveBundleButton` 捕获 `download`；拿真实下载字节解 ZIP，断言条目有 `dice-reel-bundle/project.json`、`dice-reel-bundle/manifest.json`、无 `assets/*`；manifest.format=`dice-reel.bundle/1`, assets=[], missing 2 条 {id 001/002, reason「未绑定」, 正确 key}；toast 含 `有 2 张图片未能随包`；下载文件名 `骰幕素材包-图片绑定自检.zip`；localStorage 与点击前相等且无 data:image；页面 `errors.length` 不增。
+   - **成功带图**：在 W7d A 断言之后、B 反序 HTML 前（此时 reload 后 2/2 来自上次缓存，001=重新绑定.png、002=手动选图.png，均 SELF_MADE_PNG）。先点 `#saveButton` 捕获 JSON 下载字节 `jsonBytes`（作为逐字基准），再点 `#saveBundleButton` 捕获 zip；解包断言 entries 恰含 `dice-reel-bundle/project.json`、`dice-reel-bundle/manifest.json`、`dice-reel-bundle/assets/001-url-pic-abc123def456.png`、`dice-reel-bundle/assets/002-55aa66bb-cc77-48dd-99ee-0011223344ff.png`（均全 ASCII）；`project.json` 的 UTF-8 bytes `Buffer.equals(jsonBytes)` 且无 `imageData`/绑定/缓存字段；两张 assets 字节 `Buffer.equals(SELF_MADE_PNG)`；manifest assets 2 条（id/key/path/originalName/type/size/src）missing0；两个 path 与 namelist 一致；localStorage/UI（`#imageBindCount` 2/2、原图、缩略图）导出前后未变，state 无变化可由 localStorage/hashCanvas 比；toast 含成功。**不要改动 W7d A/B/C/D/E/F 的既有断言与计数**。 （`--export` 不跑此块，保持22。）
+3. **四档实跑**：node --check 全部新/改 js；`npm test` **50/50**（如分组 49 则报实数，至少新增≥4 覆全）；`check:ui` **45/45**；`--import` **57/57**；`--export` **22/22**（完整跑完并清理）；页面 console/pageerror 0；git status 只允许文件；exports/jobs/preview 无新残留。
+4. **独立第三方 ZIP 验证（规划方/执行方都必须做一次）**：把一次真实 UI 下载的包另存 `.tmp-tests/w7e-sample.zip`，用系统 Python `zipfile.ZipFile(path).testzip() is None`、`namelist()` 全 ASCII、逐条 `read()` 与源字节/JSON 基准比对（不用只信自写解析）。在回报/验收记录写结果与所用 zip 路径；`.tmp-tests` 不入库。W7a 自动匹配做一次真实解压文件夹探针：解压到临时文件夹→本地应用选择文件夹/或用 `matchImageNames`→2/2 能按 key 匹配；若执行端不便操作，至少单测/纯函数覆盖 + 说明。
+5. **DATA-CONTRACT**：§7 新段写 W7e bundle format/layout/manifest/safeKey/400MB/chunk CRC/store/缺图不拦/全 ASCII/W7a 普通 key 可匹配边界；明确 W7e 仅导出、不读远程、不改项目 JSON/缓存/W7b imageData；W7f 导入与远程拉取未做。
+
+**完成定义**：项目工具栏可下载真实可用 `.zip`：`project.json` 与保存 JSON 逐字同，manifest 映射+missing 正确，图片是原始字节且路径安全可解压；普通安全 key 解压后 W7a 能匹配；缺图仍出包并 toast；400MB 上限、分块 CRC、零依赖 store ZIP 正确；不写 localStorage/不改 state/不发网络；单测至少新增 4–5（覆盖 CRC/ZIP 往返/文件名安全/缺失 manifest），UI 新增 2（45/57），全四档通过；Python zipfile 交叉校验记录在案。**不做 W7f 导入、不远程拉取、不 deflate、不服务端、不目录选择器。**
 
 ---
 
