@@ -3,11 +3,16 @@ import { parseSource } from "../core/parser.mjs";
 import { autoDuration, deriveTimeline, formatTime, nodeDuration, shotAt } from "../core/timeline.mjs";
 import { drawFrame } from "./renderer.js";
 import { extractBlocks, linearize } from "../core/html-blocks.js";
-import { matchImageNames } from "../core/image-bindings.js";
+import { imageMatchKey, matchImageNames } from "../core/image-bindings.js";
 import { validateProject } from "../core/project-validation.mjs";
 
 const STORAGE_KEY = "dice-reel-demo-project-v1";
 const BAD_STORAGE_KEY = "dice-reel-demo-project-v1-bad";
+const IMAGE_CACHE_DB_NAME = "dice-reel-image-bindings";
+const IMAGE_CACHE_DB_VERSION = 1;
+const IMAGE_CACHE_STORE = "bindings";
+const IMAGE_CACHE_MAX_FILE_BYTES = 20 * 1024 * 1024;
+const IMAGE_CACHE_MAX_PROJECT_BYTES = 300 * 1024 * 1024;
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const ICON = {
@@ -45,6 +50,7 @@ const state = {
   exportBusy: false,
   imageBindings: new Map(),
   imageElements: new Map(),
+  imageCache: new Map(),
   bindingTargetId: null,
   saveFailedNotified: false
 };
@@ -203,6 +209,38 @@ function preferredNodeId(project) {
   return (rolls.find((n) => n.kind === "choiceRoll") || rolls[0] || project.nodes.find((n) => n.onScreen !== false) || project.nodes[0])?.id || null;
 }
 
+/** 只把本次页面里 source="session" 的绑定按 src key 留给切换后的项目；cache 来源继续从 IndexedDB 内存副本恢复。 */
+function collectSessionImageRecords(previous) {
+  const records = new Map();
+  const assets = Array.isArray(previous.project?.assets) ? previous.project.assets : [];
+  const assetsById = new Map(assets.map((asset) => [asset?.id, asset]));
+  for (const [id, binding] of previous.imageBindings) {
+    if (!binding || binding.source !== "session") continue;
+    const key = binding.key || imageMatchKey(assetsById.get(id)?.src);
+    if (!key) continue;
+    if (!records.has(key)) records.set(key, { key, file: binding.file, name: binding.name, size: binding.size, type: binding.type, cacheNote: binding.cacheNote === "not-persisted" ? "not-persisted" : null });
+  }
+  return records;
+}
+
+/** 每个新 asset 都新建 binding 与 blob URL（不复用旧对象）；本次选择优先，其次 IndexedDB 缓存。 */
+function buildRestoredImageBindings(project, sessionRecords) {
+  const bindings = new Map();
+  try {
+    for (const { id, key } of projectImageEntries(project)) {
+      if (!key) continue;
+      const session = sessionRecords.get(key);
+      const record = session || state.imageCache.get(key);
+      if (!record?.file) continue;
+      bindings.set(id, makeRestoredBinding(record, session ? "session" : "cache", key));
+    }
+  } catch (error) {
+    for (const binding of bindings.values()) if (binding?.url) URL.revokeObjectURL(binding.url);
+    throw error;
+  }
+  return bindings;
+}
+
 function loadProject(project, { preserveHistory = false } = {}) {
   const validation = validateProject(project);
   if (!validation.ok) {
@@ -235,11 +273,14 @@ function loadProject(project, { preserveHistory = false } = {}) {
     bindingTargetId: state.bindingTargetId
   };
   const previousSourceText = sourceInput.value;
+  const sessionRecords = collectSessionImageRecords(previous);
+  let nextBindings = null;
   try {
     state.project = preparedProject;
     state.timeline = preparedTimeline;
-    // 新项目先用自己的空绑定表渲染；旧 Map 与 blob URL 在提交成功前保持原样。
-    state.imageBindings = new Map();
+    // 新项目按自己的 assets src key 恢复绑定；旧 Map 与 blob URL 在提交成功前保持原样，供回滚使用。
+    nextBindings = buildRestoredImageBindings(preparedProject, sessionRecords);
+    state.imageBindings = nextBindings;
     state.imageElements = new Map();
     state.bindingTargetId = null;
     if (!preserveHistory) {
@@ -257,26 +298,41 @@ function loadProject(project, { preserveHistory = false } = {}) {
     updateSourceCount();
     renderAll();
   } catch (error) {
-    Object.assign(state, previous);
-    sourceInput.value = previousSourceText;
-    updateSourceCount();
     try {
-      const context = canvas.getContext("2d");
-      if (typeof context.reset === "function") context.reset();
-      else canvas.width = canvas.width;
-      renderAll();
-    } catch {
-      // 回滚重绘若仍失败，也保留旧状态并报告本次打开失败，不让异常逃出事务。
+      Object.assign(state, previous);
+      sourceInput.value = previousSourceText;
+      updateSourceCount();
+      try {
+        const context = canvas.getContext("2d");
+        if (typeof context.reset === "function") context.reset();
+        else canvas.width = canvas.width;
+        renderAll();
+      } catch {
+        // 回滚重绘若仍失败，也保留旧状态并报告本次打开失败，不让异常逃出事务。
+      }
+    } finally {
+      // 先把 DOM 换回旧 URL；等本轮缩略图的 blob 加载结束（下一个任务）再收回，避免已撤 URL 的 <img> 触发资源加载错误。
+      if (nextBindings) {
+        const staleUrls = [];
+        for (const binding of nextBindings.values()) {
+          if (binding?.url) staleUrls.push(binding.url);
+        }
+        if (staleUrls.length) window.setTimeout(() => { for (const url of staleUrls) URL.revokeObjectURL(url); }, 0);
+      }
     }
     toast(`项目打开失败，当前项目未改动：${error?.message || String(error)}`, "error");
     return false;
   }
 
+  const previousImageUrls = [];
   for (const binding of previous.imageBindings.values()) {
-    if (binding?.url) URL.revokeObjectURL(binding.url);
+    if (binding?.url) previousImageUrls.push(binding.url);
   }
   previous.imageBindings.clear();
   previous.imageElements.clear();
+  for (const [id, binding] of state.imageBindings) void loadBindingImage(id, binding);
+  // 旧缩略图/预览的 DOM 已被新项目替换；延迟一个任务再收回旧 URL，避免仍在加载的 <img> 报资源错误。
+  if (previousImageUrls.length) window.setTimeout(() => { for (const url of previousImageUrls) URL.revokeObjectURL(url); }, 0);
   scheduleSave();
   if (validation.warnings.length) {
     toast(`项目已打开，但有提示：${issueList(validation.warnings)}（共 ${validation.warnings.length} 条）`, "warn");
@@ -305,7 +361,7 @@ function renderSourceStats() {
   $("#evidenceCount").textContent = `${rolls.length} 条`;
 }
 
-/* 左栏：本地图片绑定（只保存在当前页面会话，不进项目数据） */
+/* 左栏：本地图片绑定（本次选择在内存里，成功的副本会缓存到本机 IndexedDB；不进项目数据） */
 
 function isImageFile(file) {
   return (file.type || "").startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp|svg|avif|ico|tiff?)$/i.test(file.name || "");
@@ -318,12 +374,212 @@ function formatFileSize(bytes) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/* ---- W7d 本地图片缓存：IndexedDB 里按 src 的 imageMatchKey 存 File/Blob 快照，不存 objectURL 或 assetId。 ---- */
+let imageCacheDbPromise = null;
+let imageCacheInitPromise = Promise.resolve();
+let imageCacheAvailable = false;
+let imageCacheQueue = Promise.resolve();
+
+function describeImageCacheError(error) {
+  const name = error?.name || "";
+  if (name === "QuotaExceededError") return "浏览器本地空间不足";
+  if (name === "SecurityError") return "浏览器禁止了本地图片缓存";
+  if (name === "InvalidStateError") return "本地图片缓存暂时不可用";
+  if (name === "AbortError") return "本地图片缓存事务被中止";
+  return error?.message || name || "未知原因";
+}
+
+function openImageCacheDb() {
+  if (imageCacheDbPromise) return imageCacheDbPromise;
+  imageCacheDbPromise = new Promise((resolve, reject) => {
+    if (typeof indexedDB === "undefined") {
+      reject(new Error("当前浏览器不支持 IndexedDB"));
+      return;
+    }
+    let request;
+    try {
+      request = indexedDB.open(IMAGE_CACHE_DB_NAME, IMAGE_CACHE_DB_VERSION);
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(IMAGE_CACHE_STORE)) {
+        db.createObjectStore(IMAGE_CACHE_STORE, { keyPath: "key" });
+      }
+    };
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
+    request.onerror = () => reject(request.error || new Error("无法打开本地图片缓存"));
+    request.onblocked = () => reject(new Error("本地图片缓存被其他页面占用"));
+  });
+  return imageCacheDbPromise;
+}
+
+function imageCacheTransaction(mode, run) {
+  return openImageCacheDb().then((db) => new Promise((resolve, reject) => {
+    let tx;
+    let request;
+    let settled = false;
+    const fail = (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    };
+    try {
+      tx = db.transaction(IMAGE_CACHE_STORE, mode);
+      request = run(tx.objectStore(IMAGE_CACHE_STORE));
+    } catch (error) {
+      fail(error);
+      return;
+    }
+    tx.oncomplete = () => {
+      if (settled) return;
+      settled = true;
+      resolve(request?.result);
+    };
+    tx.onerror = () => fail(tx.error || request?.error || new Error("本地图片缓存事务失败"));
+    tx.onabort = () => fail(tx.error || request?.error || new DOMException("本地图片缓存事务被中止", "AbortError"));
+  }));
+}
+
+function imageCacheGetAllRecords() {
+  return imageCacheTransaction("readonly", (store) => store.getAll());
+}
+
+function imageCachePutRecord(record) {
+  return imageCacheTransaction("readwrite", (store) => store.put(record));
+}
+
+function imageCacheDeleteRecord(key) {
+  return imageCacheTransaction("readwrite", (store) => store.delete(key));
+}
+
+function imageCacheClearRecords() {
+  return imageCacheTransaction("readwrite", (store) => store.clear());
+}
+
+/** 写入/删除都排在同一条队列里，并等 init 的 getAll 完成后才执行，避免异步乱序。 */
+function queueImageCacheOperation(operation) {
+  const result = imageCacheQueue.then(async () => {
+    await imageCacheInitPromise;
+    return operation();
+  });
+  imageCacheQueue = result.catch(() => {});
+  return result;
+}
+
+function projectImageEntries(project) {
+  const assets = Array.isArray(project?.assets) ? project.assets : [];
+  const assetsById = new Map(assets.map((asset) => [asset?.id, asset]));
+  const entries = [];
+  const seen = new Set();
+  for (const node of Array.isArray(project?.nodes) ? project.nodes : []) {
+    if (node?.kind !== "image" || !node.assetId || seen.has(node.assetId)) continue;
+    seen.add(node.assetId);
+    entries.push({ id: node.assetId, key: imageMatchKey(assetsById.get(node.assetId)?.src) });
+  }
+  return entries;
+}
+
+function currentProjectImageKeys() {
+  const keys = new Set();
+  for (const asset of Array.isArray(state.project?.assets) ? state.project.assets : []) {
+    const key = imageMatchKey(asset?.src);
+    if (key) keys.add(key);
+  }
+  return keys;
+}
+
+function makeRestoredBinding(record, source, key) {
+  const file = record.file;
+  return {
+    name: record.name || file.name || "本地图片",
+    size: file.size ?? record.size ?? 0,
+    type: file.type || record.type || "",
+    url: URL.createObjectURL(file),
+    file,
+    key,
+    source,
+    restored: true,
+    cacheNote: source === "session" && record.cacheNote === "not-persisted" ? "not-persisted" : null
+  };
+}
+
+/** 用 IndexedDB 的内存副本追补当前项目里尚未绑定的 asset；绝不覆盖刚手动选好的绑定。 */
+function restoreImageBindingsFromCache() {
+  const restored = [];
+  for (const { id, key } of projectImageEntries(state.project)) {
+    if (state.imageBindings.has(id) || !key) continue;
+    const record = state.imageCache.get(key);
+    if (!record?.file) continue;
+    state.imageBindings.set(id, makeRestoredBinding(record, "cache", key));
+    restored.push([id, state.imageBindings.get(id)]);
+  }
+  return restored;
+}
+
+function initImageCache() {
+  imageCacheInitPromise = (async () => {
+    try {
+      const records = await imageCacheGetAllRecords();
+      const cache = new Map();
+      for (const record of Array.isArray(records) ? records : []) {
+        if (record && typeof record.key === "string" && record.file) cache.set(record.key, record);
+      }
+      state.imageCache = cache;
+      imageCacheAvailable = true;
+      const restored = restoreImageBindingsFromCache();
+      if (restored.length > 0) {
+        renderImageBindings();
+        renderInspector();
+        renderTimeline();
+        syncExportImageNotice();
+        drawNow();
+        // 缓存里取出的 File/Blob 也要重建 blob URL 后走同一个 decode/broken 流程，才能进入画面。
+        for (const [id, binding] of restored) void loadBindingImage(id, binding);
+      }
+    } catch (error) {
+      imageCacheAvailable = false;
+      toast(`本地图片缓存不可用（${describeImageCacheError(error)}），已降级为仅在本次会话保留图片绑定。`, "warn");
+    }
+  })();
+  return imageCacheInitPromise;
+}
+
+function imageBindingKeyForAsset(id) {
+  const asset = (Array.isArray(state.project?.assets) ? state.project.assets : []).find((item) => item.id === id);
+  return imageMatchKey(asset?.src);
+}
+
 function bindImageFile(id, file) {
   const previous = state.imageBindings.get(id);
   if (previous?.url) URL.revokeObjectURL(previous.url);
   state.imageElements.delete(id);
-  const binding = { name: file.name, size: file.size, type: file.type, url: URL.createObjectURL(file), file };
+  const key = imageBindingKeyForAsset(id);
+  const binding = {
+    name: file.name,
+    size: file.size,
+    type: file.type,
+    url: URL.createObjectURL(file),
+    file,
+    key,
+    source: "session",
+    cacheNote: null
+  };
   state.imageBindings.set(id, binding);
+  if (file.size > IMAGE_CACHE_MAX_FILE_BYTES) {
+    binding.cacheNote = "not-persisted";
+    const kept = key && state.imageCache.has(key) ? "旧的缓存记录仍保留，刷新后会恢复上次成功的图片。" : "";
+    toast(`这张图片 ${formatFileSize(file.size)}，超过单图 20 MB 上限，未写入缓存；当前页面仍会保留这次选择。${kept}`, "warn");
+  } else if (!key) {
+    binding.cacheNote = "not-persisted";
+    toast("这张图片没有可用的 src 标识，未写入缓存；当前页面仍会保留这次选择，刷新或重新拆解后需重新选择。", "warn");
+  }
   void loadBindingImage(id, binding);
 }
 
@@ -348,6 +604,110 @@ async function loadBindingImage(id, binding) {
   if (state.imageBindings.get(id) !== binding) return;
   state.imageElements.set(id, img);
   drawNow();
+  if (binding.source === "session" && binding.cacheNote !== "not-persisted" &&
+      (!binding.restored || state.imageCache.get(binding.key)?.file !== binding.file)) void persistBindingImage(id, binding);
+}
+
+function refreshImageBindingViews(id) {
+  renderImageBindings();
+  const selected = state.selectedId ? nodeById(state.selectedId) : null;
+  if (selected?.kind === "image" && selected.assetId === id) renderInspector();
+  renderTimeline();
+  syncExportImageNotice();
+}
+
+/** 只有新图 decode 成功且仍是最后选择时才落库；失败只标「未写入缓存」，绝不删除旧记录。 */
+function persistBindingImage(id, binding) {
+  return queueImageCacheOperation(async () => {
+    if (state.imageBindings.get(id) !== binding || binding.broken || binding.source !== "session") return;
+    if (binding.cacheNote === "not-persisted") return;
+    const key = binding.key || imageBindingKeyForAsset(id);
+    if (!key || binding.file.size > IMAGE_CACHE_MAX_FILE_BYTES) {
+      binding.cacheNote = "not-persisted";
+      if (state.imageBindings.get(id) === binding) refreshImageBindingViews(id);
+      return;
+    }
+    if (!imageCacheAvailable) {
+      binding.cacheNote = "not-persisted";
+      if (state.imageBindings.get(id) === binding) refreshImageBindingViews(id);
+      return;
+    }
+    const projectKeys = currentProjectImageKeys();
+    let total = 0;
+    for (const projectKey of projectKeys) {
+      if (projectKey === key) total += binding.file.size;
+      else {
+        const record = state.imageCache.get(projectKey);
+        if (record?.file) total += Number(record.file.size) || 0;
+      }
+    }
+    if (!projectKeys.has(key)) total += binding.file.size;
+    if (total > IMAGE_CACHE_MAX_PROJECT_BYTES) {
+      binding.cacheNote = "not-persisted";
+      toast("当前项目的图片缓存总量将超过 300 MB 上限，未写入缓存；当前页面仍会保留这次选择。可点“清除本地图片缓存”后重试。", "warn");
+      if (state.imageBindings.get(id) === binding) refreshImageBindingViews(id);
+      return;
+    }
+    const record = { key, file: binding.file, name: binding.name, type: binding.type, size: binding.size, savedAt: Date.now() };
+    try {
+      await imageCachePutRecord(record);
+    } catch (error) {
+      if (state.imageBindings.get(id) === binding) {
+        binding.cacheNote = "not-persisted";
+        refreshImageBindingViews(id);
+      }
+      toast(`本地图片缓存写入失败（${describeImageCacheError(error)}）。当前选择仅在本次会话可用，未写入缓存；可点“清除本地图片缓存”清理旧缓存后重试。`, "warn");
+      return;
+    }
+    state.imageCache.set(key, record);
+    if (state.imageBindings.get(id) === binding) {
+      binding.cacheNote = null;
+      binding.persisted = true;
+    }
+  }).catch((error) => {
+    // 兜底：任何意外异常都不能变成 pageerror；当前会话仍可用。
+    if (state.imageBindings.get(id) === binding) {
+      binding.cacheNote = "not-persisted";
+      refreshImageBindingViews(id);
+    }
+    toast(`本地图片缓存写入失败（${describeImageCacheError(error)}）。当前选择仅在本次会话可用，未写入缓存；可点“清除本地图片缓存”清理旧缓存后重试。`, "warn");
+  });
+}
+
+async function clearLocalImageCache() {
+  if (!window.confirm("清除本地图片缓存？\n\n会清空这台浏览器里缓存的全部图片副本，并取消当前项目的图片绑定；项目 JSON、原文与 localStorage 中的项目不受影响。此操作不能撤销。")) return;
+  let clearError = null;
+  try {
+    await queueImageCacheOperation(async () => {
+      if (imageCacheAvailable) await imageCacheClearRecords();
+    });
+  } catch (error) {
+    clearError = error;
+  }
+  for (const binding of state.imageBindings.values()) {
+    if (binding?.url) URL.revokeObjectURL(binding.url);
+  }
+  state.imageBindings.clear();
+  state.imageElements.clear();
+  state.imageCache.clear();
+  renderImageBindings();
+  renderInspector();
+  renderTimeline();
+  syncExportImageNotice();
+  drawNow();
+  if (clearError) {
+    toast(`本地图片缓存清除失败（${describeImageCacheError(clearError)}）。当前页面已取消绑定，但浏览器里的旧缓存可能仍在；请稍后重试。`, "error");
+  } else {
+    toast("本地图片缓存已清除：当前项目的图片绑定已取消，刷新后不会恢复。", "success");
+  }
+}
+
+function imageBindingStatus(binding) {
+  if (!binding) return "未绑定";
+  if (binding.broken) return `无法显示 · ${esc(binding.name)}（请换一张）`;
+  const source = binding.source === "cache" ? "来自上次缓存" : "本次选择";
+  const cache = binding.cacheNote === "not-persisted" ? " · 未写入缓存" : "";
+  return `已绑定 · ${esc(binding.name)} · ${source}${cache}`;
 }
 
 function renderImageBindings() {
@@ -372,7 +732,7 @@ function renderImageBindings() {
     const thumb = usable
       ? `<img class="image-bind-thumb" src="${esc(binding.url)}" alt="${esc(binding.name)}" />`
       : `<span class="image-bind-thumb image-bind-placeholder" aria-hidden="true">${esc(id)}</span>`;
-    const status = !binding ? "未绑定" : broken ? `无法显示 · ${esc(binding.name)}（请换一张）` : `已绑定 · ${esc(binding.name)}`;
+    const status = imageBindingStatus(binding);
     return `<div class="image-bind-row${active ? " is-active" : ""}${broken ? " is-broken" : ""}">
       <button type="button" class="image-bind-item" data-action="select-image" data-asset-id="${esc(id)}" data-node-id="${esc(node.id)}" title="跳到这个图片分镜">
         ${thumb}
@@ -848,7 +1208,7 @@ function revealSourceForNode(node) {
 function imageInspector(node) {
   const binding = state.imageBindings.get(node.assetId);
   const broken = !!binding?.broken;
-  const status = !binding ? "未绑定" : broken ? `无法显示 · ${esc(binding.name)}（请换一张）` : `已绑定 · ${esc(binding.name)}`;
+  const status = imageBindingStatus(binding);
   const preview = binding && !broken
     ? `<img class="image-binding-preview" src="${esc(binding.url)}" alt="${esc(binding.name)}" />
       <div class="image-binding-meta">${esc(formatFileSize(binding.size))} · ${esc(binding.name)}</div>`
@@ -861,7 +1221,7 @@ function imageInspector(node) {
       <div class="lock-result-line ${broken ? "fail" : binding ? "pass" : ""}"><i></i><span>${status}</span></div>
       ${preview}
     </div>
-    <p class="lock-note">${ICON.shield}<span>图片绑定：可从左侧“选择图片文件夹”按编号自动匹配，也可在条目上手动选择。绑定只保留在当前页面，刷新或更换项目后需重新选择。</span></p>
+    <p class="lock-note">${ICON.shield}<span>图片绑定：可从左侧“选择图片文件夹”按编号自动匹配，也可在条目上手动选择。选过的图片副本会按 src 标识缓存在本机 IndexedDB（不写入项目文件或 localStorage；只是上次选择的副本，可能过期），刷新或重新拆解后可自动恢复，可在左栏“清除本地图片缓存”里清除。</span></p>
     <button type="button" class="button-small image-reveal-button" data-action="reveal-source" data-node-id="${esc(node.id)}">在原文中定位</button>`;
 }
 
@@ -1432,6 +1792,7 @@ function bindEvents() {
   $("#imageFolderButton").addEventListener("click", () => $("#imageFolderInput").click());
   $("#imageFolderInput").addEventListener("change", handleImageFolderChange);
   $("#imageManualInput").addEventListener("change", handleImageManualChange);
+  $("#imageCacheClearButton").addEventListener("click", () => { void clearLocalImageCache(); });
   $("#imageBindList").addEventListener("click", (event) => {
     const trigger = event.target.closest("[data-action]");
     if (!trigger) return;
@@ -1451,9 +1812,20 @@ function bindEvents() {
     if (action === "unbind-image") {
       const binding = state.imageBindings.get(assetId);
       if (!binding) return;
+      const key = binding.key || imageBindingKeyForAsset(assetId);
       if (binding.url) URL.revokeObjectURL(binding.url);
       state.imageBindings.delete(assetId);
       state.imageElements.delete(assetId);
+      if (key) {
+        state.imageCache.delete(key);
+        void queueImageCacheOperation(async () => {
+          if (!imageCacheAvailable) return;
+          await imageCacheDeleteRecord(key);
+          state.imageCache.delete(key);
+        }).catch((error) => {
+          toast(`本地图片缓存删除失败（${describeImageCacheError(error)}）。刷新后这张图片可能仍会恢复；可重试或点“清除本地图片缓存”。`, "warn");
+        });
+      }
       renderImageBindings();
       renderInspector();
       renderTimeline();
@@ -1667,6 +2039,8 @@ function init() {
   if (restored) {
     $("#saveStatus").textContent = "已恢复上次保存在这台电脑的浏览器项目";
   }
+  // init 仍同步完成首屏 renderAll；IndexedDB 的 getAll 在后台完成后只追补尚无绑定的 asset。
+  void initImageCache();
 }
 
 init();

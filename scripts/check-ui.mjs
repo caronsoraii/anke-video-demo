@@ -39,6 +39,55 @@ async function ok(name, condition) {
 }
 const hashCanvas = async () => crypto.createHash("sha256").update(await page.evaluate(() => document.querySelector("#previewCanvas").toDataURL())).digest("hex").slice(0, 16);
 const totalSeconds = async () => Number(await page.locator("#scrubber").getAttribute("max"));
+// W7d：直接读浏览器 IndexedDB 的 bindings store，验证缓存的持久化与清理。
+const readImageCacheRecords = () => page.evaluate(() => new Promise((resolve, reject) => {
+  let request;
+  try {
+    request = indexedDB.open("dice-reel-image-bindings", 1);
+  } catch (error) {
+    reject(error);
+    return;
+  }
+  request.onupgradeneeded = () => {
+    const db = request.result;
+    if (!db.objectStoreNames.contains("bindings")) db.createObjectStore("bindings", { keyPath: "key" });
+  };
+  request.onerror = () => reject(request.error);
+  request.onsuccess = () => {
+    const db = request.result;
+    if (!db.objectStoreNames.contains("bindings")) { db.close(); resolve([]); return; }
+    const tx = db.transaction("bindings", "readonly");
+    const all = tx.objectStore("bindings").getAll();
+    all.onerror = () => { db.close(); reject(all.error); };
+    all.onsuccess = () => {
+      db.close();
+      resolve((all.result || []).map((record) => ({
+        key: record.key,
+        name: record.file?.name || record.name || "",
+        size: record.file?.size ?? record.size ?? 0,
+        type: record.file?.type || record.type || "",
+        hasFile: !!record.file
+      })));
+    };
+  };
+}));
+async function waitForImageCache(predicate, label, timeout = 8000) {
+  const deadline = Date.now() + timeout;
+  let records = [];
+  while (Date.now() < deadline) {
+    records = await readImageCacheRecords();
+    if (predicate(records)) return records;
+    await page.waitForTimeout(60);
+  }
+  throw new Error(`等待本地图片缓存超时：${label}（当前 ${records.length} 条）`);
+}
+const bindImageManually = async (assetId, name, buffer, mimeType = "image/png") => {
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    page.locator(`#imageBindList [data-action="bind-image"][data-asset-id="${assetId}"]`).click()
+  ]);
+  await chooser.setFiles({ name, mimeType, buffer });
+};
 
 try {
   await page.goto(origin + "/", { waitUntil: "networkidle" });
@@ -104,7 +153,7 @@ try {
     await ok("界面真实导出1280×720短片并可回放下载", info.width === 1280 && info.height === 720 && info.ready >= 1 && Math.abs(info.duration - 11.6) < 0.4 && response.ok && response.headers.get("content-type").includes("video/mp4"));
     await page.click("#exportAgain");
 
-    // W7b 含真实图片的短导出：自制 1×1 PNG 只在当前页面会话绑定，经本次请求临时提交。
+    // W7b 含真实图片的短导出：自制 1×1 PNG 经本次请求临时提交（导出 imageData 与 IndexedDB 绑定缓存是两回事）。
     await page.locator("#sourceInput").fill("# 图片导出\n\n{{img:001}}");
     await page.click("#parseButton");
     await page.waitForTimeout(500);
@@ -512,7 +561,9 @@ try {
     await page.click("#exportCancel");
     await page.waitForSelector("#exportModal", { state: "hidden" });
     const boundStored = JSON.parse(await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1")));
-    await ok("W7a 本地绑定只在当前页面会话，不写入项目存储",
+    const persistedAfterBinding = await waitForImageCache((records) => records.length === 2, "W7a 自动与手动绑定写入 IndexedDB");
+    await ok("W7a/W7d 绑定写 IndexedDB 而不写入项目 localStorage",
+      persistedAfterBinding.length === 2 &&
       JSON.stringify(boundStored) === JSON.stringify(importedBinding) &&
       !JSON.stringify(boundStored).includes("blob:") &&
       !JSON.stringify(boundStored).includes("手动选图.png"));
@@ -616,6 +667,227 @@ try {
       recoveredFoots.length === 2 && recoveredFoots.every((text) => text.includes("已绑定") && !text.includes("无法显示")) &&
       recoveredStartDisabled === false &&
       recoveredNotice.includes("已绑定 2 张图片"));
+
+    // ================= W7d：本地图片绑定持久化到 IndexedDB =================
+    // A：此时 001=重新绑定.png、002=手动选图.png；等两条缓存落库后刷新，应自动恢复并标「来自上次缓存」。
+    const storedBeforeReload = await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1"));
+    const cachedBeforeReload = await waitForImageCache((records) =>
+      records.length === 2 &&
+      records.every((record) => record.hasFile && record.type === "image/png" && record.size > 0) &&
+      records.some((record) => record.key === "url-pic-abc123def456" && record.name === "重新绑定.png") &&
+      records.some((record) => record.key === "55aa66bb-cc77-48dd-99ee-0011223344ff" && record.name === "手动选图.png"),
+      "A：001=重新绑定.png、002=手动选图.png 两条记录");
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForFunction(() => (document.querySelector("#imageBindCount")?.textContent || "") === "已绑定 2 / 2", undefined, { timeout: 8000 });
+    await page.waitForFunction(() => {
+      const rows = [...document.querySelectorAll("#imageBindList .image-bind-row")];
+      return rows.length === 2 && rows.every((row) => row.textContent.includes("来自上次缓存") && !row.textContent.includes("无法显示"));
+    }, undefined, { timeout: 5000 });
+    const reloadedRowTexts = await page.locator("#imageBindList .image-bind-row").allInnerTexts();
+    const reloadedBlobThumbs = await page.locator('#imageBindList img[src^="blob:"]').count();
+    const reloadedStoredRaw = await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1"));
+    const reloadedRecords = await readImageCacheRecords();
+    await ok("W7d A 刷新后按 src key 自动恢复两条绑定并标「来自上次缓存」",
+      cachedBeforeReload.length === 2 &&
+      cachedBeforeReload.map((record) => record.key).sort().join("|") === "55aa66bb-cc77-48dd-99ee-0011223344ff|url-pic-abc123def456" &&
+      cachedBeforeReload.every((record) => record.hasFile && record.type === "image/png" && record.size > 0) &&
+      reloadedRecords.length === 2 &&
+      reloadedRowTexts.length === 2 &&
+      reloadedRowTexts[0].includes("已绑定") && reloadedRowTexts[0].includes("重新绑定.png") && reloadedRowTexts[0].includes("来自上次缓存") &&
+      reloadedRowTexts[1].includes("已绑定") && reloadedRowTexts[1].includes("手动选图.png") && reloadedRowTexts[1].includes("来自上次缓存") &&
+      reloadedBlobThumbs === 2 &&
+      reloadedStoredRaw === storedBeforeReload &&
+      !reloadedStoredRaw.includes("imageData") && !reloadedStoredRaw.includes("data:image") && !reloadedStoredRaw.includes("blob:"));
+
+    // B：换一份把两个 src 对调的 HTML，按 key 而非 assetId 恢复（两行文件名互换）。
+    const reorderedHtml = `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>图片重排自检</title></head>
+<body>
+<article data-floor="1" data-author="楼主甲">
+  <p>第一张图改用原来第二张图的 src。</p>
+  <img src="${importedBinding.assets[1].src}" alt="">
+  <p>第二张图改用原来第一张图的 src。</p>
+  <img src="${importedBinding.assets[0].src}" alt="">
+</article>
+</body>
+</html>`;
+    await page.locator("#fileInput").setInputFiles({
+      name: "图片重排自检.html",
+      mimeType: "text/html",
+      buffer: Buffer.from(reorderedHtml, "utf8")
+    });
+    await page.waitForFunction(() => (document.querySelector("#imageBindCount")?.textContent || "") === "已绑定 2 / 2", undefined, { timeout: 8000 });
+    await page.waitForFunction((firstSrc) => {
+      try {
+        const stored = JSON.parse(localStorage.getItem("dice-reel-demo-project-v1") || "null");
+        return stored?.assets?.[0]?.src === firstSrc;
+      } catch {
+        return false;
+      }
+    }, importedBinding.assets[1].src, { timeout: 4000 });
+    await page.waitForTimeout(150);
+    const reorderedRows = await page.locator("#imageBindList .image-bind-row").allInnerTexts();
+    const reorderedStoredRaw = await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1"));
+    const reorderedStored = JSON.parse(reorderedStoredRaw);
+    await ok("W7d B 换用重排 src 的 HTML 后按 key 恢复（两行文件名互换，仍来自上次缓存）",
+      reorderedStored.assets?.[0]?.src === importedBinding.assets[1].src &&
+      reorderedStored.assets?.[1]?.src === importedBinding.assets[0].src &&
+      reorderedRows.length === 2 &&
+      reorderedRows[0].includes("手动选图.png") && reorderedRows[0].includes("来自上次缓存") && !reorderedRows[0].includes("重新绑定.png") &&
+      reorderedRows[1].includes("重新绑定.png") && reorderedRows[1].includes("来自上次缓存") && !reorderedRows[1].includes("手动选图.png"));
+
+    // C：清除按钮二次确认后清空 IDB 与当前绑定，项目 JSON 原样保留，刷新不复活。
+    await page.locator("#imageCacheClearButton").click();
+    await page.waitForFunction(() => (document.querySelector("#imageBindCount")?.textContent || "") === "已绑定 0 / 2", undefined, { timeout: 8000 });
+    await page.waitForFunction(() => (document.querySelector("#toastStack")?.textContent || "").includes("本地图片缓存已清除"), undefined, { timeout: 5000 });
+    const clearedRecords = await readImageCacheRecords();
+    const clearedBlobThumbs = await page.locator('#imageBindList img[src^="blob:"]').count();
+    const clearedToast = await page.locator("#toastStack").innerText();
+    const clearedStoredRaw = await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1"));
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForFunction(() => (document.querySelector("#imageBindCount")?.textContent || "") === "已绑定 0 / 2", undefined, { timeout: 8000 });
+    await page.waitForTimeout(250);
+    const clearedAfterReloadCount = await page.locator("#imageBindCount").innerText();
+    const clearedAfterReloadRecords = await readImageCacheRecords();
+    const clearedAfterReloadThumbs = await page.locator('#imageBindList img[src^="blob:"]').count();
+    await ok("W7d C 清除本地图片缓存后归零、刷新不复活且项目 JSON 未被清空",
+      clearedRecords.length === 0 &&
+      clearedBlobThumbs === 0 &&
+      clearedToast.includes("本地图片缓存已清除") &&
+      clearedStoredRaw === reorderedStoredRaw &&
+      !clearedStoredRaw.includes("imageData") && !clearedStoredRaw.includes("data:image") && !clearedStoredRaw.includes("blob:") &&
+      clearedAfterReloadCount === "已绑定 0 / 2" &&
+      clearedAfterReloadRecords.length === 0 &&
+      clearedAfterReloadThumbs === 0);
+
+    // D：单图 20 MB 上限——超限只 toast，不覆盖旧缓存，刷新回到旧图。
+    await bindImageManually("001", "缓存旧图.png", SELF_MADE_PNG);
+    const dOldCache = await waitForImageCache((records) =>
+      records.length === 1 && records[0].name === "缓存旧图.png" && records[0].key === "55aa66bb-cc77-48dd-99ee-0011223344ff",
+      "D：001 缓存旧图.png 落库");
+    const errorsBeforeOversize = errors.length;
+    const oversizedPng = Buffer.alloc(20 * 1024 * 1024 + 1);
+    SELF_MADE_PNG.copy(oversizedPng);
+    await bindImageManually("001", "超限大图.png", oversizedPng);
+    await page.waitForFunction(() => {
+      const text = document.querySelector("#toastStack")?.textContent || "";
+      return text.includes("20 MB") && text.includes("未写入缓存");
+    }, undefined, { timeout: 6000 });
+    const oversizedToast = await page.locator("#toastStack").innerText();
+    const dCacheAfterOversize = await readImageCacheRecords();
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForFunction(() => {
+      const count = document.querySelector("#imageBindCount")?.textContent || "";
+      const row = document.querySelector("#imageBindList .image-bind-row");
+      return count === "已绑定 1 / 2" && !!row && row.textContent.includes("缓存旧图.png") && row.textContent.includes("来自上次缓存");
+    }, undefined, { timeout: 8000 });
+    const dReloadedRowText = await page.locator("#imageBindList .image-bind-row").nth(0).innerText();
+    const dReloadedRecords = await readImageCacheRecords();
+    await page.locator("#imageCacheClearButton").click();
+    await page.waitForFunction(() => (document.querySelector("#imageBindCount")?.textContent || "") === "已绑定 0 / 2", undefined, { timeout: 8000 });
+    const dAfterClear = await waitForImageCache((records) => records.length === 0, "D：最后清空缓存");
+    const dCountAfterClear = await page.locator("#imageBindCount").innerText();
+    await ok("W7d D 超单图 20 MB 不写缓存、保留旧记录，刷新恢复旧图后清空",
+      dOldCache.length === 1 &&
+      oversizedToast.includes("20 MB") && oversizedToast.includes("未写入缓存") &&
+      errors.length === errorsBeforeOversize &&
+      dCacheAfterOversize.length === 1 && dCacheAfterOversize[0].name === "缓存旧图.png" &&
+      dReloadedRowText.includes("已绑定") && dReloadedRowText.includes("缓存旧图.png") && dReloadedRowText.includes("来自上次缓存") &&
+      dReloadedRecords.length === 1 && dReloadedRecords[0].name === "缓存旧图.png" &&
+      dAfterClear.length === 0 &&
+      dCountAfterClear === "已绑定 0 / 2");
+
+    // E：临时让 IDB put 抛配额错误——旧缓存仍保留，当前会话仍显示新图并标「未写入缓存」。
+    await bindImageManually("001", "缓存旧图2.png", SELF_MADE_PNG);
+    await waitForImageCache((records) => records.length === 1 && records[0].name === "缓存旧图2.png", "E：001 缓存旧图2.png 落库");
+    let quotaTestPassed = false;
+    try {
+      await page.evaluate(() => {
+        window.__w7dOriginalPut = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function () {
+          throw new DOMException("配额已满", "QuotaExceededError");
+        };
+      });
+      await bindImageManually("001", "新图失败.png", SELF_MADE_PNG);
+      await page.waitForFunction(() => (document.querySelector("#toastStack")?.textContent || "").includes("本地图片缓存写入失败"), undefined, { timeout: 6000 });
+      await page.waitForFunction(() => {
+        const row = document.querySelector("#imageBindList .image-bind-row");
+        const text = row?.textContent || "";
+        return text.includes("新图失败.png") && text.includes("未写入缓存") && text.includes("本次选择");
+      }, undefined, { timeout: 5000 });
+      await page.locator('#imageBindList [data-action="select-image"][data-asset-id="001"]').click();
+      await page.waitForTimeout(200);
+      const quotaToast = await page.locator("#toastStack").innerText();
+      const quotaRowText = await page.locator("#imageBindList .image-bind-row").nth(0).innerText();
+      const quotaInspectorText = await page.locator("#inspectorBody").innerText();
+      const quotaRecords = await readImageCacheRecords();
+      quotaTestPassed = quotaToast.includes("本地图片缓存写入失败") &&
+        (quotaToast.includes("空间不足") || quotaToast.includes("清理缓存") || quotaToast.includes("清除本地图片缓存")) &&
+        quotaRowText.includes("已绑定") && quotaRowText.includes("新图失败.png") &&
+        quotaRowText.includes("本次选择") && quotaRowText.includes("未写入缓存") && !quotaRowText.includes("无法显示") &&
+        quotaInspectorText.includes("新图失败.png") && quotaInspectorText.includes("本次选择") && quotaInspectorText.includes("未写入缓存") &&
+        (await page.locator("#imageBindCount").innerText()) === "已绑定 1 / 2" &&
+        (await page.locator('#imageBindList img[src^="blob:"]').count()) === 1 &&
+        quotaRecords.length === 1 && quotaRecords[0].name === "缓存旧图2.png" &&
+        errors.length === 0;
+    } finally {
+      await page.evaluate(() => {
+        if (window.__w7dOriginalPut) {
+          IDBObjectStore.prototype.put = window.__w7dOriginalPut;
+          delete window.__w7dOriginalPut;
+        }
+      }).catch(() => {});
+    }
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForFunction(() => {
+      const count = document.querySelector("#imageBindCount")?.textContent || "";
+      const row = document.querySelector("#imageBindList .image-bind-row");
+      return count === "已绑定 1 / 2" && !!row && row.textContent.includes("缓存旧图2.png") && row.textContent.includes("来自上次缓存");
+    }, undefined, { timeout: 8000 });
+    const eRestoredRowText = await page.locator("#imageBindList .image-bind-row").nth(0).innerText();
+    const eRestoredRecords = await readImageCacheRecords();
+    await page.locator("#imageCacheClearButton").click();
+    await page.waitForFunction(() => (document.querySelector("#imageBindCount")?.textContent || "") === "已绑定 0 / 2", undefined, { timeout: 8000 });
+    const eRecordsAfterClear = await waitForImageCache((records) => records.length === 0, "E：最后清空缓存");
+    const eCountAfterClear = await page.locator("#imageBindCount").innerText();
+    await ok("W7d E 配额失败有可读提示、当前选择仍可用且未写入缓存，保留旧记录并在恢复后刷新回到旧图再清空",
+      quotaTestPassed &&
+      eRestoredRowText.includes("已绑定") && eRestoredRowText.includes("缓存旧图2.png") && eRestoredRowText.includes("来自上次缓存") &&
+      eRestoredRecords.length === 1 && eRestoredRecords[0].name === "缓存旧图2.png" &&
+      eRecordsAfterClear.length === 0 &&
+      eCountAfterClear === "已绑定 0 / 2");
+
+    // F：M4 复审必须项的时序回归——选图后在同一个 JS 任务里立刻重拆。
+    // 旧 binding 的 persist 被 identity 拦下，loadProject 从 session record 恢复的新 binding 必须补写缓存。
+    await page.evaluate((pngBase64) => {
+      const bytes = Uint8Array.from(atob(pngBase64), (ch) => ch.charCodeAt(0));
+      const file = new File([bytes], "55aa66bb-cc77-48dd-99ee-0011223344ff-时序补写.png", { type: "image/png" });
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      const folderInput = document.querySelector("#imageFolderInput");
+      folderInput.files = dt.files;
+      folderInput.dispatchEvent(new Event("change", { bubbles: true }));
+      document.querySelector("#parseButton").click();
+    }, SELF_MADE_PNG.toString("base64"));
+    await page.waitForTimeout(1200);
+    const timingRecords = await waitForImageCache((records) => records.length === 1 && records[0].name.endsWith("时序补写.png"), "F：立刻重拆后补写缓存");
+    const timingAfterReparse = await page.locator("#imageBindList .image-bind-row").first().innerText();
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForFunction(() => {
+      const row = document.querySelector("#imageBindList .image-bind-row");
+      return (document.querySelector("#imageBindCount")?.textContent || "") === "已绑定 1 / 2" &&
+        !!row && row.textContent.includes("时序补写.png") && row.textContent.includes("来自上次缓存");
+    }, undefined, { timeout: 8000 });
+    const timingReloadRow = await page.locator("#imageBindList .image-bind-row").first().innerText();
+    await page.locator("#imageCacheClearButton").click();
+    await page.waitForFunction(() => (document.querySelector("#imageBindCount")?.textContent || "") === "已绑定 0 / 2", undefined, { timeout: 8000 });
+    const timingRecordsAfterClear = await waitForImageCache((records) => records.length === 0, "F：时序断言后清空缓存");
+    await ok("W7d F 选图后立刻重拆仍补写缓存，刷新后恢复并标「来自上次缓存」",
+      timingRecords.length === 1 &&
+      timingAfterReparse.includes("时序补写.png") && timingAfterReparse.includes("本次选择") && !timingAfterReparse.includes("未写入缓存") &&
+      timingReloadRow.includes("已绑定") && timingReloadRow.includes("时序补写.png") && timingReloadRow.includes("来自上次缓存") &&
+      timingRecordsAfterClear.length === 0);
   }
   const beforeImage = await hashCanvas();
   await page.locator("#sourceInput").fill("# 占位自检\n\n雨下了整晚。\n{{img:001}}");

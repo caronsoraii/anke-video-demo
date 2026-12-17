@@ -1,9 +1,17 @@
 # 交接与精简工作流（新对话先读这页）
 
-> 更新：2026-12-17 晚。现状是 M0 可运行基线；导入工单 W1、W2、W3a、W3b、W3c、W4、W4R、W7a、W7b、W7c 已通过验收与 M4 审阅。仓库已公开：<https://github.com/caronsoraii/anke-video-demo>。制作计划见 `docs/ROADMAP.md`：**真实样本已到位（骨碌碌书 88 前 12 楼，只存本机）**；W4R 已通过，**W5 经 M4 同意取消**；W7a 本地图片绑定 + **W7b 真图上屏** + **W7c 重拆保留图片 src 元信息**已完成（绑定仍只存本次页面会话）；**W6 实测推后**（有效格式约 1%）；**R1 真素材验收已通过**（2026-12-17 晚：用真实样本的 17 张正文图（CDN 压缩版，本机保存）→ 自动匹配 17/17；切 3–5 楼 4/4；界面导出 123.3s，抽帧与源图像素比对通过）；**R2a 坏项目校验与事务加载已通过验收与 M4**（2026-12-17 晚；硬错拒 / 软警告两级、loadProject 先准备后提交且异常回滚、坏存档启动时不恢复并另存备份）；**R2b 自动保存失败可感知 + 图片解码失败状态已完成**（2026-12-17 晚，M4 通过；坏图标 broken 并拦导出、存储失败 toast / 常驻错误态、成功复位）；**W4b origin.offset 去字符串搜索已完成**（2026-12-17 晚，M4 通过；独立图结构化、行内图 textOffset，字面占位不再抢偏移）；**用户新提的后续需求：素材随行（保存 HTML 要连带图片）+ 多站点（骨碌碌/NGA/贴吧文本与素材）支持，未开工**；下一张未派（等用户点名）；一次派一张，不铺开 M1–M5。  
+> 更新：2026-12-17 晚。现状是 M0 可运行基线；导入工单 W1、W2、W3a、W3b、W3c、W4、W4R、W7a、W7b、W7c 已通过验收与 M4 审阅。仓库已公开：<https://github.com/caronsoraii/anke-video-demo>。制作计划见 `docs/ROADMAP.md`：**真实样本已到位（骨碌碌书 88 前 12 楼，只存本机）**；W4R 已通过，**W5 经 M4 同意取消**；W7a 本地图片绑定 + **W7b 真图上屏** + **W7c 重拆保留图片 src 元信息**已完成（**W7d 起成功绑定副本缓存在本机 IndexedDB**，不写项目 JSON/localStorage；刷新/重拆按 src key 自动恢复）；**W6 实测推后**（有效格式约 1%）；**R1 真素材验收已通过**（2026-12-17 晚：用真实样本的 17 张正文图（CDN 压缩版，本机保存）→ 自动匹配 17/17；切 3–5 楼 4/4；界面导出 123.3s，抽帧与源图像素比对通过）；**R2a 坏项目校验与事务加载已通过验收与 M4**（2026-12-17 晚；硬错拒 / 软警告两级、loadProject 先准备后提交且异常回滚、坏存档启动时不恢复并另存备份）；**R2b 自动保存失败可感知 + 图片解码失败状态已完成**（2026-12-17 晚，M4 通过；坏图标 broken 并拦导出、存储失败 toast / 常驻错误态、成功复位）；**W4b origin.offset 去字符串搜索已完成**（2026-12-17 晚，M4 通过；独立图结构化、行内图 textOffset，字面占位不再抢偏移）；**W7d 本地图片绑定 IndexedDB 持久化已完成**（2026-12-17 晚，M4 通过；刷新/重拆自动恢复、来源标签、20 MB/300 MB、清除缓存）；**用户新提的后续需求：素材随行第一小单 W7d 已做（只缓存绑定，不下载远程图）+ 多站点（骨碌碌/NGA/贴吧文本与素材）支持，未开工**；下一张未派（等用户点名）；一次派一张，不铺开 M1–M5。
 > 给接手的助手：**默认只先读本页 + 用户这一轮的新要求**。不用通读 README、数据契约、进程长文、旧对话或全部截图；需要哪一项再用 `rg`/`read` 取那几行。本页是唯一最小上下文入口。
 
-## 2026-12-17 晚 W4b origin.offset 契约修正通过（最新）
+## 2026-12-17 晚 W7d 本地图片绑定持久化通过（最新）
+
+- **做了什么（5 个实现/契约文件）**：`src/web/app.js` +392/−18、`scripts/check-ui.mjs` +274/−2、`src/web/index.html` +5/−1、`src/web/styles.css` +4/−1、`docs/DATA-CONTRACT.md` +6/−6。另同步 `README.md`、`docs/HANDOFF.md`、`docs/ROADMAP.md`、`docs/WORK-ORDERS.md`；外部账本不入库。新增 IndexedDB 缓存 `dice-reel-image-bindings` v1 store `bindings` keyPath `key`，record `{key,file,name,type,size,savedAt}`，按 `imageMatchKey(src)` 存 File/Blob 快照；不存 objectURL/assetId，不写 project JSON/localStorage，不发网络。
+- **行为**：选本地图片（文件夹自动匹配/手动）成功 decode 后 put（相同 key 自然覆盖，最后成功选择胜出）；decode 失败/超 20 MB/当前项目去重 key 总量超 300 MB/key 为 null/IDB 写入失败都不删旧记录、不写缓存，当前会话仍可用；只有显式 unbind 或清除按钮才 delete。状态文案有效绑定追加 `本次选择`/`来自上次缓存`，session-only 追加 `未写入缓存`；broken 照旧。`init` 同步先 `renderAll`，随后异步 `getAll` 到内存 cache 并只追补尚无绑定的 assets（不覆盖手动选择）；IDB 不可用降级 toast、不 pageerror。`loadProject` 按新项目 assets 的 src key 恢复（session 优先、cache 次之），每 asset 新 binding+新 blob URL；`previous` 快照/回滚完好（抛错先还原旧 state/DOM，再 async revoke 本轮新 URL；成功后 async revoke 旧 URL，避免旧 `<img>` 资源错误）。`#imageCacheClearButton`「清除本地图片缓存」confirm 后清 IDB+内存缓存+当前绑定/elements、revoke、重绘、toast；取消不动。unbind 删 key 记录防 reload 复活。`W7c` 的 src 继承语义不变；仍不下载远程图/不带导出包。
+- **验证（规划方最终工作树实跑）**：`node --check` 三文件 0；`npm test` **45/45**（不变）；`check:ui` **43/43**（37+6）；`--import` **55/55**（49+6）；`--export` **22/22**（完整实跑，日志 `.tmp-tests/w7d-review-export2.log`）。三探针全过：w7d-probe 7 条（unbind 不复活、坏图保留旧缓存刷新画旧图、取消清除不动、R2a 抛错回滚旧绑定/画面/旧 URL 完好且只收回本轮新 URL、回滚后刷新仍恢复、IDB 不可用只提示一次并降级）、resplit 4 条（同会话重拆 source=session、刷新后 cache、刷新后再重拆仍恢复）、limit 5 条（15×20 MB=300 MB 可存，第16张拦下且旧15条保留，换小项目按单项目口径可再落库，全局320 MB不封顶）；页面 console/pageerror 0。
+- **M4 复审**：首次「需修订」1 条必须（`!binding.restored` 导致选图后立刻重拆时旧 persist identity 失效、新 restored binding 又不补写，成功选择永不落库；多图批量后立刻改字重拆可全部丢）。已修：`loadBindingImage` 成功持久化条件改为 `source==="session" && cacheNote!=="not-persisted" && (!binding.restored || state.imageCache.get(binding.key)?.file !== binding.file)`（缓存确实没有这次的文件才补写，已落库不重复 put；同时覆盖同 key 旧缓存要被新选择覆盖的情况）；新加 F 时序回归断言（同一 JS 任务 DataTransfer 触发 folder change 后同步点 parse → 等 IDB 1 条 → 刷新 1/2 来自上次缓存 → 清0）。F 还捕获到成功路径同步 revoke 旧 URL 的 `ERR_FILE_NOT_FOUND` console error，已把成功路径旧 URL 的 revoke 也延到 `setTimeout(0)`（与回滚路径一致）。M4 其余核对通过，改后不需再复审（按 M4 回信）。
+- **非阻塞（未做）**：unbind 在 getAll 完成前的极短窗口依赖队列内二次 delete 兜底（当前正确，M4 建议以后改统一队列内删内存/merge）；批量绑定的 toast 先报成功，后续超限/配额用「未写入缓存」追加提示；已落库 session binding 在每次重拆后不重复写（改用缓存 file identity 比对）；R2b 旧非阻塞与 W4 其余边界仍未做。
+
+## 2026-12-17 晚 W4b origin.offset 契约修正通过（当天较早，优先于更下方快照）
 
 - **做了什么（4 文件）**：`src/core/html-blocks.js`（+67/−4）、新建 `tests/html-blocks.test.mjs`（210 行 8 条）、`scripts/check-ui.mjs`（+30，仅 `--import` 1 条）、`docs/DATA-CONTRACT.md`（§7 offset 语义；旧 W7b 已知边界改为 R2b 已处理）；无运行时消费者依赖 `origin`，这是契约正确性小修，不改任何导出/UI 行为。
   - `linearize` 的 `assets[i].origin.offset` 不再用 `text.indexOf`：独立图按 linesBySlot 结构 `starts[slot] + 行内起点`；行内图在 `emitBlock` 用 `posInSegment = fold(前缀+占位符).length − 占位符.length` 记可选 `textOffset`（fold 后首尾空段 shift/pop，按存活段 `length+1` 累加，含 `<br>` 空行）；linearize 优先 `textOffset`（整数且非负且 `startsWith` 校验），缺失/无效只在所属文本块行内 `indexOf` 回退（找不到 -1，不全文搜）。孤儿 floor 仍 -1，重复 data-floor 仍第一个 slot，第二 meta 零宽；空楼层零宽、楼间 `\n\n` 归前楼与 text 逐字不变。
@@ -53,7 +61,7 @@
 - **W1 打开项目 JSON / W2 文本导入**：可读回版本化项目、UTF-8 与 GBK/GB18030、拒绝非文本且不改当前项目。两者均首审退回后修复、复审通过。
 - **W3a/W3b/W3c 图片占位**：整行 `{{img:NNN}}`（001–999，`000` 不算）→ image 节点；两套皮肤的占位卡与只读右栏；时间线文案与 `fillText` 画布文案断言补齐。W3c 通过了三条欠账，无必须项。
 - **W4/W4R 单文件 HTML**：通用 `article`→`body` 线性化与 `<br>` 换行（M4 首审退回 `<br>`，修后复审过）。真实骨碌碌样本没有 `article`，旧 body 兜底会吞导航/头像/评论数字；**W4R** 改按 `ContentCard_card[id=floorN]` 楼层卡、`AuthorDetails_infoWrapper strong` 作者栏、`FloorContent_richText` 正文根取块，跳过段内评论数字与菜单（M4 通过，无必须项）。
-- **W7a 本地图片绑定**：`project.assets` 记录 `{id,src,alt,width,height}`；按 src 图片 ID 段在本地文件名子串匹配（恰 1 个才绑定）+ 手动绑定、缩略图、原文/图片位置互跳；绑定只存当前页面会话，不下载远程 src。
+- **W7a 本地图片绑定**：`project.assets` 记录 `{id,src,alt,width,height}`；按 src 图片 ID 段在本地文件名子串匹配（恰 1 个才绑定）+ 手动绑定、缩略图、原文/图片位置互跳；W7a 时绑定只存当前页面会话，**W7d 起成功绑定副本按 src key 缓存在本机 IndexedDB（刷新/重拆自动恢复，仍不写项目、不下载远程 src）**。
 - **W7b 真图上屏**：预览与导出都画已绑定真图（1120×620 等比 contain）；未绑定禁用导出并列出缺图；导出请求临时带 `imageData`（不写回项目/localStorage）；时间线显示已绑定状态。M4 首审退回 label 固定 y 压住方图，改到图下后复审通过。
 - **W7c 重拆保留 src**：修真实回归——改 `#sourceInput` 后点「拆解为分镜」会把 assets 的 src 全清空。现在手动重拆继承当前同 `assetId` 的 src/alt/width/height，HTML/TXT 文件导入仍用显式新 assets。真实样本切前 80 行重拆：9 image / 9 src 非空 / 9 imageMatchKey 非 null。M4 通过。
 - **W6 推后**：真实样本 13 处格式（b 9×78 字、i 1×15 字、color 3×83 字）名义占 7.66%，但 8 处 b 是骰点记号（已有骰点面板）、3 处 color 全是 `rgb(51,51,51)` 默认正文色、居中 0 处；真正有视觉意义仅 1 处粗体结果 + 1 处斜体符卡名 **约 1%**。W6 要动 parser/renderer/app/契约四处，收益极低 → 推后；别用 7.66% 当理由。
@@ -89,7 +97,7 @@
 
 ### 下一步建议（真素材验收后，等用户点名再派工单）
 
-1. **R2a、R2b、W4b 已完成（2026-12-17 晚，M4 通过）**。**下一张未派（等用户点名）**：候选如 W6、W4 其余边界小修、W8/W9（范围按新需求重议）。一次一张、经用户确认再派。
+1. **R2a、R2b、W4b、W7d 已完成（2026-12-17 晚，M4 通过）**。**下一张未派（等用户点名）**：候选如素材随行后续（导出带图项目包/导入时远程拉取）、W6、W4 其余边界小修、W8/W9；W7d 只做了绑定缓存，不发网络、不做导出包。一次一张、经用户确认再派。
 2. 用户新提的两项后续需求（**素材随行拉取**；**NGA / 贴吧文本+素材支持**）已记入 ROADMAP/WORK-ORDERS/账本；先按各自真实样本拆工单再排期，不默认与 R2 并行，开工前需取 NGA/贴吧真实样本核对 DOM、登录要求与图片形态。
 3. W6 继续推后；W8/W9 原「链接取页/书签脚本」的范围需按新需求重议；M1–M5 不全面铺开；不报工期/百分比。
 4. 新接手只读本页顶部最新节；下方为当天时间线与原检查单，有冲突以最新节为准。

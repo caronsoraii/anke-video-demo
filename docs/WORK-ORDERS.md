@@ -49,14 +49,14 @@
 | R2a | 坏项目全量校验与加载事务（数据安全） | W7c（R1 已通过） | 已完成（2026-12-17 晚，M4 通过） |
 | R2b | 自动保存失败可感知 + 图片解码失败状态 | R2a | 已完成（2026-12-17 晚，M4 通过） |
 | W4b | HTML 线性化 origin.offset 去字符串搜索（契约正确性小修） | W4R、R2b | 已完成（2026-12-17 晚，M4 通过、无必须项） |
-| W7d | 本地图片绑定持久化到 IndexedDB（素材随行前置） | W7c、R2b | 已展开，待派发（2026-12-17 晚） |
+| W7d | 本地图片绑定持久化到 IndexedDB（素材随行前置） | W7c、R2b | 已完成（2026-12-17 晚，M4 通过） |
 | W8 | 链接取页（参考） | W4 | 纲要 |
 | W9 | 书签脚本（参考） | W4 | 纲要 |
 | M1 系列 | 解析器规则扩展 | 需要真实样本 | 暂缓 |
 
-2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4 → W4R → W7a → W7b → W7c → **R2a → R2b → W4b**。W4R 后 M4 同意 **取消 W5**（原「只看作者楼层」前提不成立，去噪已由 W4R 吸收）；W7a/W7b/W7c 已完成（本地图片 ID 段匹配 + 手动绑定、真图预览导出、重拆保留 src；绑定只存当前页面会话）；**W6 实测推后**（有效格式约 1%，见 ROADMAP）。**R1 真素材验收已通过（2026-12-17 晚；真实样本 17 张正文图下载到本机、自动匹配 17/17；切 3–5 楼 123.3s 导出与抽帧通过；仅骨碌碌前 12 楼样本）；用户新增后续需求：素材随行拉取 + 多站点（骨碌碌/NGA/贴吧）文本与素材支持，尚未开工。R2a 坏项目校验与事务加载已完成（2026-12-17 晚，M4 通过、无必须项）。R2b 自动保存失败可感知 + 图片解码失败状态已完成（2026-12-17 晚，M4 通过）。W4b origin.offset 去字符串搜索已完成（2026-12-17 晚，M4 通过）。下一张未派（等用户点名）。** W8/W9 在 R2 之后按需，范围按新需求重议。同一时间只跑一张。
+2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4 → W4R → W7a → W7b → W7c → **R2a → R2b → W4b → W7d**。W4R 后 M4 同意 **取消 W5**（原「只看作者楼层」前提不成立，去噪已由 W4R 吸收）；W7a/W7b/W7c 已完成（本地图片 ID 段匹配 + 手动绑定、真图预览导出、重拆保留 src）；**W6 实测推后**（有效格式约 1%，见 ROADMAP）。**R1 真素材验收已通过（2026-12-17 晚；真实样本 17 张正文图下载到本机、自动匹配 17/17；切 3–5 楼 123.3s 导出与抽帧通过；仅骨碌碌前 12 楼样本）；用户新增后续需求：素材随行拉取 + 多站点（骨碌碌/NGA/贴吧）文本与素材支持，尚未开工。R2a 坏项目校验与事务加载已完成（2026-12-17 晚，M4 通过、无必须项）。R2b 自动保存失败可感知 + 图片解码失败状态已完成（2026-12-17 晚，M4 通过）。W4b origin.offset 去字符串搜索已完成（2026-12-17 晚，M4 通过）。W7d 本地图片绑定 IndexedDB 持久化已完成（2026-12-17 晚，M4 通过；刷新/重拆按 src key 自动恢复、来源标签、20MB/300MB 与清除入口）。下一张未派（等用户点名）。** W8/W9 在 R2 之后按需，范围按新需求重议。同一时间只跑一张。
 
-> 2026-12-17 晚最新状态请以 [docs/HANDOFF.md](HANDOFF.md) 顶部「2026-12-17 晚 W4b origin.offset 契约修正通过（最新）」与 [docs/ROADMAP.md](ROADMAP.md) 为准：没有未关闭的 M4 必须项；R1 真素材验收已通过（骨碌碌）；R2a、R2b、W4b 已完成；多站点与素材随行尚未开工。
+> 2026-12-17 晚最新状态请以 [docs/HANDOFF.md](HANDOFF.md) 顶部「2026-12-17 晚 W7d 本地图片绑定持久化通过（最新）」与 [docs/ROADMAP.md](ROADMAP.md) 为准：没有未关闭的 M4 必须项；R1 真素材验收已通过（骨碌碌）；R2a、R2b、W4b、W7d 已完成；多站点与完整素材随行（远程拉取/导出带图包）尚未开工。
 
 **2026-12-17 真实样本核对（骨碌碌书 88，前 12 楼）。** 用户给出 <https://www.gululu.world/book/88>；规划方把浏览器已渲染的前 12 楼 DOM 存为 `samples/gululu-book88-floor1-12.html`（约 356 KB，只在本机，`.gitignore` 排除 `samples/`）。真实结构：楼层卡 `div[class*="ContentCard_card"][id="floorN"]`，作者 `[class*="AuthorDetails_infoWrapper"] strong`，正文 `[class*="FloorContent_richText"]`（直接子元素为 `RichTextParagraph_container` 与独立 `img`）；段内有 `RichTextParagraph_inlineCommentNumber`（评论数字）与 `RichTextParagraph_menuBtn`（菜单）。旧 `extractBlocks` 实跑：0 个 `article` → body 兜底 → 1 个楼层、author null；文本混入导航/书名/作者/日期/评论数字/`N条评论`；29 张 asset 里 12 张是头像。**因此做 W4R，已完成并通过 M4。** 另：12 层显示作者全是「王子2326」，页面作者名/头像每层相同；**M4 2026-12-17 判定取消 W5，直接做 W7a。**
 
@@ -843,15 +843,16 @@ const result = await page.evaluate(async ({ origin, html }) => {
    - **C 清除缓存**：点 `#imageCacheClearButton`（dialog auto accept 已存在），等 `#imageBindCount`「已绑定 0 / 2」；断言 IDB store count 0、`#imageBindList img[src^=blob]` 0、toast 含「本地图片缓存已清除」、localStorage 项目 JSON（仍无图片数据）没有被清空；`page.reload` 后仍 0/2。
    - **D 单图 20 MB 上限且保留旧缓存**：C 清完并 reload 后 0/2。先给 001 手动选正常有效 `SELF_MADE_PNG`（文件名如 `缓存旧图.png`），等绑定成功且 IDB store count=1/name 正确。再用 filechooser 给同一个 001 尝试一个 `size > 20 MB` 的 PNG（可在合法 SELF_MADE_PNG 后补零到 20 MB+1，不要求 decode 成功），等 toast；**只断言**：toast 含 `20 MB` 和「未写入缓存」、页面无新增 pageerror、IDB store 仍是那 1 条旧记录（name 仍 `缓存旧图.png`）；不要求超限的当前会话可用或非 broken。随后 `page.reload`，等待 001 按旧缓存恢复（`已绑定 1 / 2`、行含 `缓存旧图.png` 和「来自上次缓存」），再点 `#imageCacheClearButton` 清到 0/2。
    - **E IndexedDB 配额失败可读提示且保留旧缓存**：D 清到 0/2 后，先给 001 手动选有效 SELF_MADE_PNG（文件名如 `缓存旧图2.png`），等 IDB count=1。然后在 `page.evaluate` 临时覆盖 `IDBObjectStore.prototype.put` 抛 `DOMException("配额已满","QuotaExceededError")`（或等效能让 put 失败的代理；必须 try/finally 用 page.evaluate 恢复，不能污染后面；覆盖期间不 reload 到丢失原方法），再正常手动选另一个有效 SELF_MADE_PNG（文件名如 `新图失败.png`）给 001，等 toast；断言 toast 含「本地图片缓存写入失败」及原因/空间不足/清理缓存提示，当前页面显示 `新图失败.png` +「本次选择」+「未写入缓存」并仍可用（不 broken、不 pageerror），IDB 仍只有旧 1 条 name=`缓存旧图2.png`。finally 用 page.evaluate 恢复 put 后 `page.reload`，应恢复旧图 1/2、行含 `缓存旧图2.png` 且「来自上次缓存」；再点 `#imageCacheClearButton` 清到 0/2。**确保后续 `#占位自检` 仍看到「未绑定」**。
-   - 这 5 条只加在非 export 的 `if (!withExport)` 块，应使默认 37→**42**、`--import` 49→**54**；`--export` **22** 不变、`npm test` **45** 不变。旧断言只允许上面第 6 条要求的改名/条件同步（并更新 W7b 中“只在当前页面会话”的注释）。若实现/时序需微调断言名可改，条数须一致。
+   - **F 复审必须项时序回归（+1，最终共 6 条）**：E 清到 0/2 后，在同一个 `page.evaluate` JS 任务里，用 `DataTransfer` 给 `#imageFolderInput` 塞一个文件名含 asset001 key `55aa66bb-cc77-48dd-99ee-0011223344ff` 的合法 `SELF_MADE_PNG` File，dispatch `change`（handler 同步 `bindImageFile`，decode/persist 还在等微任务）后**同步** `document.querySelector("#parseButton").click()` 立刻重拆同一项目。之后等 1200ms 并要求 IDB 恰有该 1 条 `…时序补写.png`；重拆后当前行含「本次选择」且**没有**「未写入缓存」。`page.reload({waitUntil:"networkidle"})` 后 `已绑定 1 / 2`、行含该文件名与「来自上次缓存」；再 `#imageCacheClearButton` 清到 IDB 0 并等 `已绑定 0 / 2`。此条用于锁定 M4 复审发现的 `!binding.restored` 导致「选图后立刻重拆，成功选择永不落库」的时序回归。**注意校验 F 不能只同步改断言：它应能捕获旧的 `!binding.restored` 条件。**
+   - 这些断言（A–F 共 6 条）只加在非 export 的 `if (!withExport)` 块，最终使默认 37→**43**、`--import` 49→**55**；`--export` **22** 不变、`npm test` **45** 不变。旧断言只允许上面第 6 条要求的改名/条件同步（并更新 W7b 中“只在当前页面会话”的注释）。若实现/时序需微调断言名可改，条数须一致。
 8. **docs/DATA-CONTRACT.md §7**：改写目前多条“绑定只在当前页面会话/刷新清空”的旧句子（§7 图片绑定条目、顶部 assets 注释、节点说明、W7a/W7c 段）为 W7d 新语义：IndexedDB 本机缓存按 src `imageMatchKey` 索引、存 File/Blob 快照，恢复重建 objectURL；同时仍不进 project JSON/localStorage、不发网络、不写 imageData；缓存与导出临时 `imageData` 是两回事；20MB/300MB 上限、清除入口、来源标签；`loadProject` 按 key 恢复并保留事务回滚。**不改变 W7c 的 src 继承口径**；也把 W7b「临时导出字段」说明与缓存持久分开，避免误以为会进导出。
 
 **验收**
 - `node --check src/web/app.js scripts/check-ui.mjs` → 0。
-- `npm test` **45/45**（不变）；`node scripts/check-ui.mjs` **42/42**；`--import` **54/54**；`--export` **22/22**（完整四档实跑，export 约 4 分钟日志）。旧 W7a/W7b/W7c/R2b/R2a/HTML 断言仍过；页面 console/pageerror 0；`git status` 仅允许文件；exports/jobs 自检残留清空，无样本数据提交。
+- `npm test` **45/45**（不变）；`node scripts/check-ui.mjs` **43/43**；`--import` **55/55**；`--export` **22/22**（完整四档实跑，export 约 4 分钟日志）。旧 W7a/W7b/W7c/R2b/R2a/HTML 断言仍过；页面 console/pageerror 0；`git status` 仅允许文件；exports/jobs 自检残留清空，无样本数据提交。
 - 独立复核：`page.reload` 后恢复确为 IndexedDB，不靠内存 state；localStorage 里仍无 `imageData`/`data:image`；刷新或重拆不再要求重选同一 src key；R2a 提交渲染抛错回滚后旧绑定/画面仍在（现有 rollback 断言 + 若需补验证可用探针）；坏图/超限/配额失败不覆盖旧缓存（重载回到上次成功图），显式 unbind/清除后不复活。
 
-**完成定义**：刷新页面与换同 src HTML/重拆自动按 key 恢复；File/Blob 存 IndexedDB、不写项目存储；来源标签可见且 session-only 标「未写入缓存」；20MB/300MB 限制+IDB 配额失败可读提示；失败不覆盖旧成功缓存；清除按钮二次确认归零；R2a 回滚不被破坏；45/42/54/22 全过且旧断言保持。**（M4 计划审阅的 3 条必须项已并入：失败不清旧 key、D 不证明超限会话可用、init 同步先渲染再异步追补/IDB 不可用降级；5 条断言与总数 42/54/22/45 已获同意。）**
+**完成定义**：刷新页面与换同 src HTML/重拆自动按 key 恢复；File/Blob 存 IndexedDB、不写项目存储；来源标签可见且 session-only 标「未写入缓存」；20MB/300MB 限制+IDB 配额失败可读提示；失败不覆盖旧成功缓存；清除按钮二次确认归零；R2a 回滚不被破坏；45/43/55/22 全过且旧断言保持。**（M4 计划审阅的 3 条必须项已并入：失败不清旧 key、D 不证明超限会话可用、init 同步先渲染再异步追补/IDB 不可用降级；原 5 条断言与总数 42/54 已获同意，复审后按必须项加 F 时序回归，最终 43/55。）**
 
 ---
 

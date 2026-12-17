@@ -102,10 +102,14 @@
             </div>
             <button class="button-small" id="imageFolderButton" type="button">选择图片文件夹</button>
           </div>
-          <p class="image-bind-hint">按图片 ID 自动匹配本地文件名；有歧义或没匹配到时，可在条目上手动选图。绑定只保留在当前页面，刷新或更换项目后需重新选择。</p>
+          <p class="image-bind-hint">按图片 ID 自动匹配本地文件名；有歧义或没匹配到时，可在条目上手动选图。选过的图片副本会按 src 标识缓存在本机 IndexedDB（只是上次选择的副本，可能过期；不写入项目文件或 localStorage），刷新或重新拆解后可自动恢复，也可在下方“清除本地图片缓存”清除。</p>
           <input id="imageFolderInput" type="file" webkitdirectory multiple accept="image/*" hidden />
           <input id="imageManualInput" type="file" accept="image/*" hidden />
           <div class="image-bind-list" id="imageBindList"></div>
+          <div class="image-bind-tools">
+            <span class="image-bind-cache-note">缓存只在这台电脑的浏览器里，不随项目文件携带。</span>
+            <button class="button-small" id="imageCacheClearButton" type="button">清除本地图片缓存</button>
+          </div>
         </div>
 
         <div class="section-rule"><span>已锁定证据</span><i></i><span class="small-count" id="evidenceCount">0 条</span></div>
