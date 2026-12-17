@@ -47,6 +47,7 @@
 | W7b | 真实图片预览与导出 | W7a | 已完成（2026-12-17，M4 复审通过） |
 | W7c | 重拆保留图片 src 元信息（R1 回归修复） | W7a、W7b | 已完成（2026-12-17，M4 通过） |
 | R2a | 坏项目全量校验与加载事务（数据安全） | W7c（R1 已通过） | 已完成（2026-12-17 晚，M4 通过） |
+| R2b | 自动保存失败可感知 + 图片解码失败状态 | R2a | 已展开，待派发（2026-12-17 晚） |
 | W8 | 链接取页（参考） | W4 | 纲要 |
 | W9 | 书签脚本（参考） | W4 | 纲要 |
 | M1 系列 | 解析器规则扩展 | 需要真实样本 | 暂缓 |
@@ -711,6 +712,47 @@ const result = await page.evaluate(async ({ origin, html }) => {
 **已知边界（M4 接受，不阻塞）**：`roll.options` 存在但非数组目前只 warn（硬错误枚举是照 M4 清单的字面）；实测会在 renderer.drawChoice 抛错，但被 loadProject 事务捕获、回滚 state 并 toast「项目打开失败，当前项目未改动」，数据安全不受影响；M4 建议下一张顺手补成硬错误。
 
 **M4 非阻塞（未做）**：①「原始存档仍保留」有时效——启动时保留，但用户一旦编辑或点「保存项目」会 `saveLocalNow` 覆盖坏存档；建议另存独立坏存档键 / 加下载原始存档入口 / 至少改文案为「下次修改前」；② `splitSource`/`sampleButton` 的选中恢复只有执行方临时探针、无持久断言，可补 1 条注入 fillRect 后点 `#parseButton` 的断言；③ 重新拆解失败后左栏 `sourceInput` 已是新文本而项目仍是旧的（既有行为），建议失败还原或提示；④ 非骰点节点缺 `raw`/`roll` 也硬拒绝（略严但安全），可按 kind 放宽为软警告；⑤ `node.scene` 未纳入硬错误（未知 scene 的行为未实测，事务兜底）；⑥ prepare 每次 structuredClone 整个项目，长稿多次加载性能待观测；⑦ 下一张可顺手把 `roll.options` 非数组升为硬错误。
+
+---
+
+## R2b 自动保存失败可感知 + 图片解码失败状态（数据安全续）
+
+**目标**：用户要能及时发现「这张图片其实显示不了」和「浏览器自动保存已经失败」。图片 decode 失败时必须标 `binding.broken` 并同步左栏 / 右栏 / 时间线，broken 不计入已绑定、不能导出；autosave 撞 localStorage 配额或不可用时要有明显 toast、常驻状态和警示色，下一次成功保存后恢复；下载项目与导出成片绝不能因为浏览器存不下本地而中断。只做这两件，不混 `origin.offset`、素材随行、多站点，不新增依赖。
+
+**基线（2026-12-17 晚，HEAD `922b61c`，工作树干净）**：`npm test` 37/37、`node scripts/check-ui.mjs` 33/33、`--import` 44/44、`--export` 22/22（R2a 后实跑；测试环境同前：mcp__python__run_code subprocess + `TEMP/TMP/TMPDIR=D:\DSworkspace\.tmp-tests`，`--export` 约 3.5 分钟）。
+
+**M4 已审方向（2026-12-17 晚会话回信）**：范围同意，另有 4 条必须项：① broken 的 catch 必须补 `renderImageBindings()` + `renderInspector()` + `renderTimeline()` 三处重绘（`bindImageFile` 是同步返回，调用方已按「已绑定」先渲染过一次）；② broken 的缩略图回退编号占位、右栏不输出坏 `<img>`（不要碰有效绑定时的 `img[src^="blob:"]` 旧断言）；③ `imageInspector` 的 `lock-result-line` class 在 broken 时不能是 `pass`（`fail` 或空）；④ 改 `saveLocalNow` 后 `downloadProjectJson`（app.js:1116）与 `startExport`（1274）仍绝不能抛错或 return 阻断下载/导出，最多更新错误态 + 至多一条 toast；失败期间不刷 toast 需要状态位（如 `state.saveFailedNotified`），成功时清除。**测试条数同意 +4**（check:ui 33→37、--import 44→48；npm test 37 与 --export 22 不变）。
+
+**允许改动**：`src/web/app.js`、`src/web/styles.css`、`scripts/check-ui.mjs`。不改 index.html（`.status-left` 已有）、不改 parser/renderer/server/旧测试；文档由规划方同步。不改旧断言。
+
+**步骤**
+
+1. **`binding.broken`（app.js 约 290-349、518-520、807-824、1129-1152、1245-1268、1396-1410）**：
+   - `loadBindingImage` 的 `img.decode()` catch，在 `state.imageBindings.get(id) === binding` 保护内：`binding.broken = true`（保留 binding 的 name/size/url/file，还可用「换一张」「清除」修复；不要删除绑定对象或 revoke 其 URL）。随后补 `toast("这张图片无法显示，请换一张", "warn")` + **`renderImageBindings()`、`renderInspector()`、`renderTimeline()`、`syncExportImageNotice()`、`drawNow()`**。成功路径仍把 img 放 `imageElements` 并 `drawNow()`；旧 async 失败不能误伤后续新 binding（已有 identity 守护，保持）。
+   - `renderImageBindings`：`bound` 只数 `binding && !binding.broken`；broken 状态文案不得含「已绑定」，用「无法显示 · 文件名（请换一张）」之类；broken 的缩略图不得输出坏 `<img>`，回退现有 `.image-bind-thumb.image-bind-placeholder` 编号占位；仍显示「换一张」/「清除」按钮。有效绑定路径保持「已绑定 · 文件名」、blob 缩略图原样。
+   - `imageInspector`：broken 状态显示「无法显示 · 文件名（请换一张）」，不输出 `.image-binding-preview` 的 `<img>`；`lock-result-line` 的 class 对 broken 不能是 `pass`（用 `fail` 或空）。有效绑定仍显示已绑定与预览。
+   - `renderTimeline`：image 卡的 `.sc-foot` 对 broken 不再显示「本地图片 · 已绑定」，改为「本地图片 · 无法显示」或等价；有效绑定仍「本地图片 · 已绑定」，未绑定仍「占位符 · 素材未绑定」。
+   - `exportImageStatus`：`missing` 同时包含未绑定与 `binding.broken`。`syncExportImageNotice` 的缺失分支改为「还有 N 张图片未绑定或无法显示：…（broken 的 `{{img:NNN}}` 在列）…请回到左侧本地图片绑定后再导出。」（保持旧 W7b 断言子串「1 张图片未绑定」「{{img:002}}」「请回到左侧本地图片绑定」仍成立；全部有效绑定时原句「已绑定 N 张图片，会随本次导出一起绘制。」保持不变）。`startExport` 的 missing toast 也按同一口径，若 missing 中有 broken 要提示换图。`buildExportImageData` 增加 broken 守护：`!binding || binding.broken || !binding.file` 都不能送进导出，抛可读中文错误；导出成功路径不得变。
+   - 可选小样式：`styles.css` 给 broken 行/状态加警示色（不强制）；不要改 HTML 结构。可用 `binding.broken` 作为唯一状态来源，不新增持久字段。
+2. **autosave 失败可感知（app.js 约 24-48、92-112、1116、1274、1556 等）**：
+   - 在 state 里加失败状态位（如 `saveFailedNotified: false` 等）；失败由 `saveLocalNow()` 的 catch 处理（`localStorage.setItem` 抛 `QuotaExceededError` 或任何异常都不许逃出）。首次失败（一个连续失败 streak 内）：toast，文案含「自动保存失败」、说明本地存储空间不足或不可用、并明确「请立即点“保存项目”导出备份」；同时 `#saveStatus` 持久显示同义文案（至少含「自动保存失败」与「保存项目」），给 `.status-left` 加 `is-error`（或你在样式里实现同类错误态），styles.css 让 `.saved-dot` 变警示色 / 文字警示（建议红点 `#ff8372` / 浅红字 #ffb6a7）。
+   - 失败期间再自动保存（`scheduleSave` 连续触发）不得重复加失败 toast，`#saveStatus` 与 `is-error` 保持；用状态位实现。成功保存时清除失败状态位和 `is-error`，`#saveStatus` 恢复为「项目已自动保存 · HH:MM」；之后再次失败应能重新提示。
+   - `saveLocalNow` 被 `scheduleSave`、`downloadProjectJson`、`startExport`、`beforeunload` 调用。下载/导出对它的调用**不得抛错、不得因它 return 阻止下载文件或继续导出**；它们只允许通过统一的失败提示更新状态（M4 必须项）。确认 `downloadProjectJson` 仍下载项目文件、`startExport` 仍能发送导出（现有 22 条导出回归要过）；`beforeunload` 也安全。`loadSaved` 的 `localStorage.getItem` catch 目前静默 return null——请在 catch 里也给出可读提示（本地存储不可用 / 自动保存可能也无法用），不影响回退示例。
+   - 失败文案不要只写“失败”两个字，要写清下一步「请立即点“保存项目”导出备份」。不要求实现压缩、自动清理或 IndexedDB。
+3. **`scripts/check-ui.mjs` 新增 4 条（只在 `if (!withExport)` 非导出路径；默认与 `--import` 都跑；预计 33→37、44→48，`--export` 22 与 `npm test` 37 不变）**：
+   - **A. broken 状态三处同步**：放在 `if (!withExport)` 的 W7a/R2a 块内，紧接 R2a 坏 kind 上传断言之后、该 `if` 块结束之前（此时项目是两张有效绑定的 bindingHtml，001 被选中）。用 W7a 同样方式触发 `#imageBindList [data-action="bind-image"][data-asset-id="001"]` 的 filechooser，选一个故意做不到解码的文件（mime `image/png`、名字如 `坏图.png`、buffer 例如 `Buffer.from("R2b 坏图")`），等到 `#imageBindCount` 变 `已绑定 1 / 2`（可 waitForFunction，最多 ~2s）。断言：`#toastStack` 含「无法显示」/「换一张」；`#imageBindCount` 为「已绑定 1 / 2」；第一行文本含「无法显示」与文件名且不含「已绑定」；第一行无 `img` 缩略图（`#imageBindList img[src^="blob:"]` 计数为 1，只剩有效的 002）；`#inspectorBody` 含「无法显示」且不含「已绑定」、`.image-binding-preview` 为 0 且 `.lock-result-line` 不含 `pass`；`.shot-card.kind-image .sc-foot` 中有一张含「无法显示」、另一张仍含「已绑定」且没有把 001 写「已绑定」。断言名例「R2b 图片解码失败后标为无法显示并同步左栏右栏时间线」。
+   - **B. broken 阻断导出**：A 之后点 `#exportButton`，等 `#exportModal:not([hidden])`，断言 `#exportStart` disabled、`#exportImageNotice` innerText 含 `{{img:001}}`、含「无法显示」、仍含「1 张图片未绑定」子串与「请回到左侧本地图片绑定」；点 `#exportCancel` 关闭等 hidden。断言名例「R2b 无法显示的图片计入缺失并禁用导出」。
+   - **C. 有效图重绑恢复**：B 之后对 001 再走 filechooser，给有效的 `SELF_MADE_PNG`（名字可 `重新绑定.png`、mime image/png），等到 `#imageBindCount` 含 `2 / 2`。断言第一行又含「已绑定」且不含「无法显示」；`#inspectorBody` 含「已绑定」且不含「无法显示」；`.shot-card.kind-image .sc-foot` 两张都含「已绑定」且不含「无法显示」；再点 `#exportButton`，断言 `#exportStart` 可用且 notice 含「已绑定 2 张图片」，再取消关闭。断言名例「R2b 重新选择有效图片后恢复已绑定与导出」。这之后 R2a 的坏项目快照断言继续（状态仍 2/2；旧 R2a/W7a 断言不能改）。
+   - **D. autosave 失败可感知与恢复**：放在文件末尾现有 R2a 坏存档 `if (!withExport)` 块之后、最终 `整个运行期间页面无脚本错误` 之前（只在 `if (!withExport)` 内）。此时主页面状态为 GBK 测试项目，可用 `.style-switch` 做无依赖的 `recordEdit → scheduleSave` 触发（先读当前 active data-style，选另一个按钮点）。**先把原 `Storage.prototype.setItem` 存 window，并覆盖为：key 等于 `dice-reel-demo-project-v1` 时 `throw new DOMException("配额已满", "QuotaExceededError")`，其他 key 透传；整个断言用 try/finally 确保恢复原型方法**。改一次后等 >260ms（约 350-500ms）：断言 `#toastStack` 含「自动保存失败」和「保存项目」；`#saveStatus` 含同两词；`.status-left` 的 classList 含 `is-error`（或你实现的同义错误 class，别忘与 CSS 一致）；localStorage 旧值仍未被改写。仍失败时再点另一个 style 一次，等 >260ms，用 DOM 量故障 toast 数应仍为 1（不要只是 includes）。finally 恢复 `Storage.prototype.setItem` 后，再点一个未 active 的 style 触发保存，等 >260ms：断言 `#saveStatus` 含「项目已自动保存」、`.status-left` 不再有 `is-error`、localStorage 已写入且 `theme.style` 等于当前 active 样式。若 try 中 `ok` 失败也要确保恢复 setItem（try/finally）。断言名例「R2b 自动保存失败会提示并保持错误态，恢复成功后复位」。
+   - 这 4 条加入后，默认与 import 的断言数应各 +4；不要改旧断言预期。测试使用 `SELF_MADE_PNG` 和已有 dialog 自动接受机制；不要引入真实用户数据或 samples。
+
+**验收**
+- `node --check src/web/app.js scripts/check-ui.mjs` → 0。
+- `npm test` → **37/37**（不变）；`node scripts/check-ui.mjs` → **37/37**；`--import` → **48/48**；`--export` → **22/22**（约 3.5 分钟，后台日志）；必须实际跑完四档，若失败如实报不要放宽。
+- 独立复核：旧 W7b「未绑定 1 张导出被拦」「全部绑定后导出可用」、W3c 占位卡、R2a 4 条均仍通过；页面错误 0；git diff 只含允许的 3 个文件。
+- 不修 origin.offset、不动 loadProject/R2a 校验逻辑、不改旧断言、不新增依赖、不重渲染成片。
+
+**完成定义**：broken 的 decode 失败立即同步左栏计数/行状态、右栏状态/无坏预览、时间线 footer 三处且计入 missing、导出拦截、重绑可恢复；autosave 失败有首次 toast + 常驻状态和 is-error 警示、重复失败不刷 toast、成功复位；下载/导出不被存储失败阻断；33→37 / 44→48 / 22 与 37 单测全过。
 
 ---
 
