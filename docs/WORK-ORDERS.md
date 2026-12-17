@@ -47,14 +47,14 @@
 | W7b | 真实图片预览与导出 | W7a | 已完成（2026-12-17，M4 复审通过） |
 | W7c | 重拆保留图片 src 元信息（R1 回归修复） | W7a、W7b | 已完成（2026-12-17，M4 通过） |
 | R2a | 坏项目全量校验与加载事务（数据安全） | W7c（R1 已通过） | 已完成（2026-12-17 晚，M4 通过） |
-| R2b | 自动保存失败可感知 + 图片解码失败状态 | R2a | 已展开，待派发（2026-12-17 晚） |
+| R2b | 自动保存失败可感知 + 图片解码失败状态 | R2a | 已完成（2026-12-17 晚，M4 通过） |
 | W8 | 链接取页（参考） | W4 | 纲要 |
 | W9 | 书签脚本（参考） | W4 | 纲要 |
 | M1 系列 | 解析器规则扩展 | 需要真实样本 | 暂缓 |
 
-2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4 → W4R → W7a → W7b → W7c → **R2a**。W4R 后 M4 同意 **取消 W5**（原「只看作者楼层」前提不成立，去噪已由 W4R 吸收）；W7a/W7b/W7c 已完成（本地图片 ID 段匹配 + 手动绑定、真图预览导出、重拆保留 src；绑定只存当前页面会话）；**W6 实测推后**（有效格式约 1%，见 ROADMAP）。**R1 真素材验收已通过（2026-12-17 晚；真实样本 17 张正文图下载到本机、自动匹配 17/17；切 3–5 楼 123.3s 导出与抽帧通过；仅骨碌碌前 12 楼样本）；用户新增后续需求：素材随行拉取 + 多站点（骨碌碌/NGA/贴吧）文本与素材支持，尚未开工。R2a 坏项目校验与事务加载已完成（2026-12-17 晚，M4 通过、无必须项）。下一张未派（等用户点名），下一张候选 R2b（localStorage 配额/保存失败可感知 + W7b binding.broken）。** W8/W9 在 R2 之后按需，范围按新需求重议。同一时间只跑一张。
+2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4 → W4R → W7a → W7b → W7c → **R2a → R2b**。W4R 后 M4 同意 **取消 W5**（原「只看作者楼层」前提不成立，去噪已由 W4R 吸收）；W7a/W7b/W7c 已完成（本地图片 ID 段匹配 + 手动绑定、真图预览导出、重拆保留 src；绑定只存当前页面会话）；**W6 实测推后**（有效格式约 1%，见 ROADMAP）。**R1 真素材验收已通过（2026-12-17 晚；真实样本 17 张正文图下载到本机、自动匹配 17/17；切 3–5 楼 123.3s 导出与抽帧通过；仅骨碌碌前 12 楼样本）；用户新增后续需求：素材随行拉取 + 多站点（骨碌碌/NGA/贴吧）文本与素材支持，尚未开工。R2a 坏项目校验与事务加载已完成（2026-12-17 晚，M4 通过、无必须项）。R2b 自动保存失败可感知 + 图片解码失败状态已完成（2026-12-17 晚，M4 通过）。下一张未派（等用户点名）。** W8/W9 在 R2 之后按需，范围按新需求重议。同一时间只跑一张。
 
-> 2026-12-17 晚最新状态请以 [docs/HANDOFF.md](HANDOFF.md) 顶部「2026-12-17 晚 R2a 坏项目校验与事务加载通过（最新）」与 [docs/ROADMAP.md](ROADMAP.md) 为准：没有未关闭的 M4 必须项；R1 真素材验收已通过（骨碌碌）；R2a 已完成；多站点与素材随行尚未开工。
+> 2026-12-17 晚最新状态请以 [docs/HANDOFF.md](HANDOFF.md) 顶部「2026-12-17 晚 R2b 自动保存失败可感知 + 图片解码失败状态通过（最新）」与 [docs/ROADMAP.md](ROADMAP.md) 为准：没有未关闭的 M4 必须项；R1 真素材验收已通过（骨碌碌）；R2a、R2b 已完成；多站点与素材随行尚未开工。
 
 **2026-12-17 真实样本核对（骨碌碌书 88，前 12 楼）。** 用户给出 <https://www.gululu.world/book/88>；规划方把浏览器已渲染的前 12 楼 DOM 存为 `samples/gululu-book88-floor1-12.html`（约 356 KB，只在本机，`.gitignore` 排除 `samples/`）。真实结构：楼层卡 `div[class*="ContentCard_card"][id="floorN"]`，作者 `[class*="AuthorDetails_infoWrapper"] strong`，正文 `[class*="FloorContent_richText"]`（直接子元素为 `RichTextParagraph_container` 与独立 `img`）；段内有 `RichTextParagraph_inlineCommentNumber`（评论数字）与 `RichTextParagraph_menuBtn`（菜单）。旧 `extractBlocks` 实跑：0 个 `article` → body 兜底 → 1 个楼层、author null；文本混入导航/书名/作者/日期/评论数字/`N条评论`；29 张 asset 里 12 张是头像。**因此做 W4R，已完成并通过 M4。** 另：12 层显示作者全是「王子2326」，页面作者名/头像每层相同；**M4 2026-12-17 判定取消 W5，直接做 W7a。**
 
@@ -753,6 +753,14 @@ const result = await page.evaluate(async ({ origin, html }) => {
 - 不修 origin.offset、不动 loadProject/R2a 校验逻辑、不改旧断言、不新增依赖、不重渲染成片。
 
 **完成定义**：broken 的 decode 失败立即同步左栏计数/行状态、右栏状态/无坏预览、时间线 footer 三处且计入 missing、导出拦截、重绑可恢复；autosave 失败有首次 toast + 常驻状态和 is-error 警示、重复失败不刷 toast、成功复位；下载/导出不被存储失败阻断；33→37 / 44→48 / 22 与 37 单测全过。
+
+**实施结果与审阅记录（2026-12-17 晚）**：执行方只改 3 文件：`src/web/app.js`（+76/−26）、`src/web/styles.css`（+4）、`scripts/check-ui.mjs`（+149/−2）；旧断言未改。`loadBindingImage` catch 在当前 binding identity 内 `broken=true` + `imageElements.delete` + 五处同步（renderImageBindings/renderInspector/renderTimeline/syncExportImageNotice/drawNow）；broken 不计已绑定、缩略图回退编号占位、右栏无 preview 且 `lock-result-line` 为 `fail`、footer「本地图片 · 无法显示」；missing 含 broken、导出提示/按钮拦下、buildExportImageData 也拒 broken；重绑有效图恢复。`saveLocalNow` 失败：`#saveStatus` 持久文案 + `.status-left.is-error` 红点浅红字 + 首次失败 toast（`state.saveFailedNotified` 去重），成功清 flag/错误态并写回「项目已自动保存 · HH:MM」；`downloadProjectJson`/`startExport` 仍不抛不 return；`loadSaved` getItem 抛错 toast+错误态。check-ui 新增 A–D 4 条（broken 三处同步 / broken 拦导出 / 重绑恢复 / setItem 抛 QuotaExceededError + 去重 + 恢复，patch 用 try/finally 还原）。
+
+**R2b 复核补修（R2a 坏存档口径修正）**：M4 首轮复审：R2b 通过、4 条必须项都落实；但同时指出 R2a 的「原始存档仍保留」在 beforeunload 会失效（关闭/刷新会 saveLocalNow 用示例覆盖主键）。规划方要求执行方在文档前最小修：`loadSaved` 三条有 raw 的失败分支经 `badArchiveToast(raw, detail)` 先 `try { localStorage.setItem("dice-reel-demo-project-v1-bad", raw); } catch {}`，成功 toast「原始存档已另存备份」、备份失败「原始存档仍保留到关闭前」；不禁用 saveLocalNow。R2a 的 D 断言扩展（不增条数）：初始 backup===坏 raw；`dispatchEvent(new Event("beforeunload"))` 后主键已不含坏 raw（含「雾港夜班邮局」），backup 仍逐字===坏 raw；断言名改为「R2a 启动时遇坏存档不恢复、另存备份且关闭覆盖后备份仍在」。**准确口径：主键在启动瞬间不覆盖，但关闭页面或下次自动保存会覆盖；从坏存档启动时坏 raw 已先另存 `dice-reel-demo-project-v1-bad`，跨关闭可找回。** M4 复阅并独立验证后关闭必须项、确认可提交推送。
+
+**验证（规划方最终工作树实跑）**：两文件 `node --check` 0；`npm test` **37/37**；`check:ui` **37/37**；`--import` **48/48**；补丁后 `--export` **22/22**（日志 `D:\DSworkspace\.tmp-tests\r2b-review-export2.log`，导出物已自动清理）。独立临时探针（不入库）：setItem 配额失败时点「保存项目」仍下载 `雾港夜班邮局-骰幕项目.json`；同状态点导出 #exportStart 仍调用 fetch('/api/export')（stub 回错，不被本地存储阻断）；新 context 的 getItem 也抛错时回退示例、toast+status is-error、pageerror 0。
+
+**M4 非阻塞（未做）**：① `saveLocalNow` 成功路径现在无条件把 #saveStatus 写为自动保存时间，点“保存项目”后「已恢复上次…」会变成自动保存，可把写时间戳留在 scheduleSave；② `.is-broken` 定义在 `.is-active` 后，同时存在时选中高亮被盖；③ 手动绑定坏图先弹「已绑定」再弹「无法显示」，可改到 decode 成功后 toast；④ 备份键只留最新一份、不清理，大坏档会双倍占 localStorage（备份失败文案已如实降级），可后续加下载/清理；⑤ catch 在导出弹窗关闭时仍更新隐藏 intro DOM（无害）。前轮 R2a 非阻塞（原始存档时效）已由本轮备份键处理；其余未做。
 
 ---
 

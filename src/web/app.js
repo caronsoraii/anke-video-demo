@@ -7,6 +7,7 @@ import { matchImageNames } from "../core/image-bindings.js";
 import { validateProject } from "../core/project-validation.mjs";
 
 const STORAGE_KEY = "dice-reel-demo-project-v1";
+const BAD_STORAGE_KEY = "dice-reel-demo-project-v1-bad";
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const ICON = {
@@ -44,7 +45,8 @@ const state = {
   exportBusy: false,
   imageBindings: new Map(),
   imageElements: new Map(),
-  bindingTargetId: null
+  bindingTargetId: null,
+  saveFailedNotified: false
 };
 
 function esc(value) {
@@ -89,26 +91,51 @@ function snapshot() {
   return structuredClone(state.project);
 }
 
+const SAVE_FAILED_MESSAGE = "自动保存失败：本地存储空间不足或不可用。请立即点“保存项目”导出备份。";
+
+function markSaveFailed() {
+  const status = $("#saveStatus");
+  if (status) status.textContent = SAVE_FAILED_MESSAGE;
+  $(".status-left")?.classList.add("is-error");
+  if (!state.saveFailedNotified) {
+    state.saveFailedNotified = true;
+    toast(SAVE_FAILED_MESSAGE, "error");
+  }
+}
+
 function saveLocalNow() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state.project));
-    return true;
   } catch {
+    markSaveFailed();
     return false;
   }
+  state.saveFailedNotified = false;
+  $(".status-left")?.classList.remove("is-error");
+  const now = new Date();
+  const status = $("#saveStatus");
+  if (status) status.textContent = `项目已自动保存 · ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  return true;
 }
 
 function scheduleSave() {
   window.clearTimeout(state.saveTimer);
   state.saveTimer = window.setTimeout(() => {
-    const ok = saveLocalNow();
-    if (ok) {
-      const now = new Date();
-      $("#saveStatus").textContent = `项目已自动保存 · ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-    } else {
-      $("#saveStatus").textContent = "浏览器本地存储不可用，请用“保存项目”导出备份";
-    }
+    saveLocalNow();
   }, 260);
+}
+
+/** 坏存档会被下一次自动保存覆盖；有原文时先另存一份独立备份，跨关闭仍可找回。 */
+function badArchiveToast(raw, detail = "") {
+  let backedUp = false;
+  try {
+    localStorage.setItem(BAD_STORAGE_KEY, raw);
+    backedUp = true;
+  } catch {
+    // 备份写不进去时，原文至少还保留到本次关闭前。
+  }
+  const kept = backedUp ? "原始存档已另存备份" : "原始存档仍保留到关闭前";
+  return `本地存档有问题，已载入示例；${kept}。${detail}`;
 }
 
 function loadSaved() {
@@ -116,6 +143,10 @@ function loadSaved() {
   try {
     raw = localStorage.getItem(STORAGE_KEY);
   } catch {
+    toast("浏览器本地存储不可用，自动保存可能也无法使用；已载入示例，请用“保存项目”导出备份。", "warn");
+    const status = $("#saveStatus");
+    if (status) status.textContent = "浏览器本地存储不可用，自动保存可能无法使用，请用“保存项目”导出备份";
+    $(".status-left")?.classList.add("is-error");
     return null;
   }
   if (!raw) return null;
@@ -123,12 +154,12 @@ function loadSaved() {
   try {
     project = JSON.parse(raw);
   } catch {
-    toast("本地存档有问题，已载入示例；原始存档仍保留。", "error");
+    toast(badArchiveToast(raw), "error");
     return null;
   }
   const validation = validateProject(project);
   if (!validation.ok) {
-    toast(`本地存档有问题，已载入示例；原始存档仍保留。${issueList(validation.errors, 2)}（共 ${validation.errors.length} 条）`, "error");
+    toast(badArchiveToast(raw, `${issueList(validation.errors, 2)}（共 ${validation.errors.length} 条）`), "error");
     return null;
   }
   try {
@@ -138,7 +169,7 @@ function loadSaved() {
     }
     return normalized;
   } catch (error) {
-    toast(`本地存档有问题，已载入示例；原始存档仍保留。${error?.message || String(error)}`, "error");
+    toast(badArchiveToast(raw, error?.message || String(error)), "error");
     return null;
   }
 }
@@ -303,7 +334,13 @@ async function loadBindingImage(id, binding) {
     await img.decode();
   } catch {
     if (state.imageBindings.get(id) === binding) {
+      binding.broken = true;
+      state.imageElements.delete(id);
       toast("这张图片无法显示，请换一张", "warn");
+      renderImageBindings();
+      renderInspector();
+      renderTimeline();
+      syncExportImageNotice();
       drawNow();
     }
     return;
@@ -328,13 +365,15 @@ function renderImageBindings() {
   list.innerHTML = images.map((node) => {
     const id = node.assetId;
     const binding = state.imageBindings.get(id);
-    if (binding) bound += 1;
+    const broken = !!binding?.broken;
+    const usable = !!binding && !broken;
+    if (usable) bound += 1;
     const active = selected?.kind === "image" && selected.id === node.id;
-    const thumb = binding
+    const thumb = usable
       ? `<img class="image-bind-thumb" src="${esc(binding.url)}" alt="${esc(binding.name)}" />`
       : `<span class="image-bind-thumb image-bind-placeholder" aria-hidden="true">${esc(id)}</span>`;
-    const status = binding ? `已绑定 · ${esc(binding.name)}` : "未绑定";
-    return `<div class="image-bind-row${active ? " is-active" : ""}">
+    const status = !binding ? "未绑定" : broken ? `无法显示 · ${esc(binding.name)}（请换一张）` : `已绑定 · ${esc(binding.name)}`;
+    return `<div class="image-bind-row${active ? " is-active" : ""}${broken ? " is-broken" : ""}">
       <button type="button" class="image-bind-item" data-action="select-image" data-asset-id="${esc(id)}" data-node-id="${esc(node.id)}" title="跳到这个图片分镜">
         ${thumb}
         <span class="image-bind-copy"><strong>图片 {{${esc(id)}}}</strong><span class="image-bind-state">${status}</span></span>
@@ -515,9 +554,11 @@ function renderTimeline() {
         : node.kind === "dialogue"
           ? `${node.speaker || "画外音"} · 原句对白`
           : node.kind === "image"
-            ? state.imageBindings.get(node.assetId)
-              ? "本地图片 · 已绑定"
-              : "占位符 · 素材未绑定"
+            ? state.imageBindings.get(node.assetId)?.broken
+              ? "本地图片 · 无法显示"
+              : state.imageBindings.get(node.assetId)
+                ? "本地图片 · 已绑定"
+                : "占位符 · 素材未绑定"
             : "原文叙事";
     parts.push(`<button type="button" role="listitem" class="shot-card kind-${shot.kind}" data-shot-id="${esc(shot.id)}" style="width:${cardWidth(shot.duration)}px" title="${esc(title)}" aria-label="${esc(`${KIND_LABELS[shot.kind]}：${title}，${shot.duration.toFixed(1)} 秒`)}">
       <span class="sc-top"><span>${String(index).padStart(2, "0")}</span><span class="sc-kind">${esc(KIND_LABELS[shot.kind])}</span></span>
@@ -806,8 +847,9 @@ function revealSourceForNode(node) {
 
 function imageInspector(node) {
   const binding = state.imageBindings.get(node.assetId);
-  const status = binding ? `已绑定 · ${esc(binding.name)}` : "未绑定";
-  const preview = binding
+  const broken = !!binding?.broken;
+  const status = !binding ? "未绑定" : broken ? `无法显示 · ${esc(binding.name)}（请换一张）` : `已绑定 · ${esc(binding.name)}`;
+  const preview = binding && !broken
     ? `<img class="image-binding-preview" src="${esc(binding.url)}" alt="${esc(binding.name)}" />
       <div class="image-binding-meta">${esc(formatFileSize(binding.size))} · ${esc(binding.name)}</div>`
     : "";
@@ -816,7 +858,7 @@ function imageInspector(node) {
       <div class="lock-card-head">${ICON.lock}<span style="margin:0;border:0;padding:0;color:inherit;font:inherit;letter-spacing:inherit">图片占位符</span><span>只读编号</span></div>
       <div class="lock-formula" style="font-family:var(--font);font-size:26px">图片 {{${esc(node.assetId)}}}</div>
       <div class="lock-source">图片编号：<code>${esc(node.assetId)}</code> · 原文第 ${node.line} 行</div>
-      <div class="lock-result-line ${binding ? "pass" : ""}"><i></i><span>${status}</span></div>
+      <div class="lock-result-line ${broken ? "fail" : binding ? "pass" : ""}"><i></i><span>${status}</span></div>
       ${preview}
     </div>
     <p class="lock-note">${ICON.shield}<span>图片绑定：可从左侧“选择图片文件夹”按编号自动匹配，也可在条目上手动选择。绑定只保留在当前页面，刷新或更换项目后需重新选择。</span></p>
@@ -1128,7 +1170,10 @@ function showExportPanel(name) {
 
 function exportImageStatus() {
   const imageNodes = state.project.nodes.filter((n) => n.kind === "image");
-  const missing = imageNodes.filter((n) => !state.imageBindings.get(n.assetId));
+  const missing = imageNodes.filter((n) => {
+    const binding = state.imageBindings.get(n.assetId);
+    return !binding || binding.broken;
+  });
   return { imageNodes, missing };
 }
 
@@ -1138,7 +1183,11 @@ function syncExportImageNotice() {
   const { imageNodes, missing } = exportImageStatus();
   if (missing.length > 0) {
     notice.hidden = false;
-    notice.textContent = `还有 ${missing.length} 张图片未绑定：${missing.map((n) => `{{img:${n.assetId}}}`).join("、")}。请回到左侧本地图片绑定后再导出。`;
+    const broken = missing.filter((n) => state.imageBindings.get(n.assetId)?.broken);
+    const detail = broken.length
+      ? `其中 ${broken.map((n) => `{{img:${n.assetId}}}`).join("、")} 无法显示，请回到左侧本地图片绑定后换一张可用的图片再导出。`
+      : "请回到左侧本地图片绑定后再导出。";
+    notice.textContent = `还有 ${missing.length} 张图片未绑定或无法显示：${missing.map((n) => `{{img:${n.assetId}}}`).join("、")}。${detail}`;
     start.disabled = true;
   } else if (imageNodes.length > 0) {
     notice.hidden = false;
@@ -1249,7 +1298,7 @@ async function buildExportImageData() {
     const id = node.assetId;
     if (Object.prototype.hasOwnProperty.call(data, id)) continue;
     const binding = state.imageBindings.get(id);
-    if (!binding?.file) throw new Error(`图片 {{${id}}} 没有可读取的本地文件，请回到左侧本地图片绑定重新选择。`);
+    if (!binding || binding.broken || !binding.file) throw new Error(`图片 {{${id}}} 无法显示或没有可读取的本地文件，请回到左侧本地图片绑定重新选择。`);
     try {
       data[id] = await readFileAsDataUrl(binding.file);
     } catch (error) {
@@ -1264,7 +1313,8 @@ async function startExport() {
   const { missing } = exportImageStatus();
   if (missing.length > 0) {
     syncExportImageNotice();
-    toast(`还有 ${missing.length} 张图片未绑定（${missing.map((n) => `{{img:${n.assetId}}}`).join("、")}），请回到左侧本地图片绑定后再导出。`, "warn");
+    const broken = missing.filter((n) => state.imageBindings.get(n.assetId)?.broken);
+    toast(`还有 ${missing.length} 张图片未绑定或无法显示（${missing.map((n) => `{{img:${n.assetId}}}`).join("、")}）${broken.length ? "，无法显示的图片请换一张" : ""}，请回到左侧本地图片绑定后再导出。`, "warn");
     return;
   }
   state.exportBusy = true;

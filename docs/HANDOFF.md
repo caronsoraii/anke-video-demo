@@ -1,15 +1,24 @@
 # 交接与精简工作流（新对话先读这页）
 
-> 更新：2026-12-17 晚。现状是 M0 可运行基线；导入工单 W1、W2、W3a、W3b、W3c、W4、W4R、W7a、W7b、W7c 已通过验收与 M4 审阅。仓库已公开：<https://github.com/caronsoraii/anke-video-demo>。制作计划见 `docs/ROADMAP.md`：**真实样本已到位（骨碌碌书 88 前 12 楼，只存本机）**；W4R 已通过，**W5 经 M4 同意取消**；W7a 本地图片绑定 + **W7b 真图上屏** + **W7c 重拆保留图片 src 元信息**已完成（绑定仍只存本次页面会话）；**W6 实测推后**（有效格式约 1%）；**R1 真素材验收已通过**（2026-12-17 晚：用真实样本的 17 张正文图（CDN 压缩版，本机保存）→ 自动匹配 17/17；切 3–5 楼 4/4；界面导出 123.3s，抽帧与源图像素比对通过）；**R2a 坏项目校验与事务加载已通过验收与 M4**（2026-12-17 晚；硬错拒 / 软警告两级、loadProject 先准备后提交且异常回滚、坏存档不覆盖并提示）；**用户新提的后续需求：素材随行（保存 HTML 要连带图片）+ 多站点（骨碌碌/NGA/贴吧文本与素材）支持，未开工**；下一张候选 R2b（localStorage 配额/保存失败提示 + binding.broken）；一次派一张，不铺开 M1–M5。  
+> 更新：2026-12-17 晚。现状是 M0 可运行基线；导入工单 W1、W2、W3a、W3b、W3c、W4、W4R、W7a、W7b、W7c 已通过验收与 M4 审阅。仓库已公开：<https://github.com/caronsoraii/anke-video-demo>。制作计划见 `docs/ROADMAP.md`：**真实样本已到位（骨碌碌书 88 前 12 楼，只存本机）**；W4R 已通过，**W5 经 M4 同意取消**；W7a 本地图片绑定 + **W7b 真图上屏** + **W7c 重拆保留图片 src 元信息**已完成（绑定仍只存本次页面会话）；**W6 实测推后**（有效格式约 1%）；**R1 真素材验收已通过**（2026-12-17 晚：用真实样本的 17 张正文图（CDN 压缩版，本机保存）→ 自动匹配 17/17；切 3–5 楼 4/4；界面导出 123.3s，抽帧与源图像素比对通过）；**R2a 坏项目校验与事务加载已通过验收与 M4**（2026-12-17 晚；硬错拒 / 软警告两级、loadProject 先准备后提交且异常回滚、坏存档启动时不恢复并另存备份）；**R2b 自动保存失败可感知 + 图片解码失败状态已完成**（2026-12-17 晚，M4 通过；坏图标 broken 并拦导出、存储失败 toast / 常驻错误态、成功复位）；**用户新提的后续需求：素材随行（保存 HTML 要连带图片）+ 多站点（骨碌碌/NGA/贴吧文本与素材）支持，未开工**；下一张未派（等用户点名）；一次派一张，不铺开 M1–M5。  
 > 给接手的助手：**默认只先读本页 + 用户这一轮的新要求**。不用通读 README、数据契约、进程长文、旧对话或全部截图；需要哪一项再用 `rg`/`read` 取那几行。本页是唯一最小上下文入口。
 
-## 2026-12-17 晚 R2a 坏项目校验与事务加载通过（最新）
+## 2026-12-17 晚 R2b 自动保存失败可感知 + 图片解码失败状态通过（最新）
+
+- **做了什么（3 文件）**：`src/web/app.js`（+76/−26）、`src/web/styles.css`（+4）、`scripts/check-ui.mjs`（+149/−2）。
+  - **binding.broken**：`loadBindingImage` 的 `img.decode()` catch 在当前 binding identity 内设 `binding.broken = true`、清 `imageElements`、原 toast，并补 `renderImageBindings / renderInspector / renderTimeline / syncExportImageNotice / drawNow` 五处。broken 不再计入 `已绑定 N / M`；左栏行显示「无法显示 · 文件名（请换一张）」且缩略图回退编号占位；右栏不渲染 preview、`lock-result-line` 不是 pass；时间线 footer「本地图片 · 无法显示」；`exportImageStatus` 的 missing 含 broken；导出提示「还有 N 张图片未绑定或无法显示…」保留旧 W7b 断言子串；`startExport` 拦截；`buildExportImageData` 对 broken 也抛可读错。有效绑定路径的「已绑定 · 文件名」、blob 缩略图和「已绑定 N 张图片」文案保持；重新选择有效图可恢复。
+  - **自动保存失败可感知**：`saveLocalNow` 的 localStorage 异常现在统一走 `markSaveFailed()`：`#saveStatus` 持久显示「自动保存失败：本地存储空间不足或不可用。请立即点“保存项目”导出备份。」、`.status-left.is-error` 红点/浅红字（styles.css），并只在失败 streak 首次 toast（`state.saveFailedNotified` 去重）；成功时清 flag/错误态并写回「项目已自动保存 · HH:MM」。`downloadProjectJson` / `startExport` 仍不会因保存失败抛错或提前 return（独立探针：失败时仍下载成功、导出 fetch 仍被调用）；`loadSaved` 的 `getItem` 抛错也会 toast + 错误态。
+  - **R2a 坏存档时间窗补修（M4 复审指出）**：启动遇坏存档 → 现在在三条有 raw 的失败分支先用 try/catch 把坏 raw 另存独立键 `dice-reel-demo-project-v1-bad`（toast「原始存档已另存备份」；备份失败时如实说「仍保留到关闭前」）；主键仍允许正常 beforeunload/下次保存覆盖，不牺牲用户当前编辑。R2a 的 D 断言已扩展为：初始备份键 = 坏 raw，dispatch `beforeunload` 后主键已变示例项目、备份键仍逐字等于坏 raw；断言名改为「R2a 启动时遇坏存档不恢复、另存备份且关闭覆盖后备份仍在」。**准确口径：启动瞬间不覆盖主键，关闭页面或下次自动保存会覆盖主键；坏 raw 已另存备份键，跨关闭仍可找回。**
+- **验证（规划方最终工作树实跑）**：`node --check` 0；`npm test` **37/37**（不变）；`check:ui` **37/37**（+4）；`--import` **48/48**（+4）；`--export` **22/22**（补丁后最终一轮日志 `D:\DSworkspace\.tmp-tests\r2b-review-export2.log`，导出物已清理）。M4 首轮复审给出并落实 4 条必须项（三处重绘、broken 不渲染坏 img、lock-result-line 非 pass、下载/导出不被保存失败阻断）；再指出坏存档的时间窗后修补，**必须项已关闭，M4 确认 R2b 可提交推送**。独立探针（不入库）还验证了配额失败下下载仍成功、导出 fetch 仍被调用、getItem 抛错回退示例且 0 pageerror。
+- **M4 非阻塞（未做）**：`saveLocalNow` 成功路径无条件把 #saveStatus 改为自动保存时间（点“保存项目”后「已恢复上次…」会变成自动保存，可留 scheduleSave 写时间）；`.is-broken` 定义在 `.is-active` 后会盖住选中高亮；手动绑定坏图先弹「已绑定」后弹「无法显示」；坏存档备份键只保留最新一份且不清理（大坏档会双倍占用 storage，备份失败时文案已如实降级）；catch 在导出弹窗关闭时也会更新隐藏 intro DOM（无害）。
+
+## 2026-12-17 晚 R2a 坏项目校验与事务加载通过（当天较早，优先于更下方快照）
 
 - **做了什么（4 文件）**：新建 `src/core/project-validation.mjs`，纯函数 `validateProject(project)` → `{ok, errors, warnings}`（带 path 的中文 message，不 mutate）。**硬错误拒绝**：顶层/schema/nodes 非数组、缺 source / source.text 非字符串、节点非对象 / id 缺失·空串·重复 / kind 未知 / text·raw 非字符串 / 锚点非有限·为负·倒置·越界、roll 非 null 或对象 / notation 非空串 / sides 有限 / check 对象或空、assets 非数组或元素非对象、theme/cover/export/meta 非对象、warnings 非数组、title/subtitle 非字符串。**软警告放行**：raw≠source.text.slice、kind 与 roll 不匹配、roll 证据字段缺、未知顶层字段、有 image 节点却缺 assets。
-- **事务**：`loadProject` 现在先 validate → `structuredClone`→normalize→deriveTimeline（准备），全过才提交；提交期（含 renderAll）抛错则 `Object.assign` 恢复旧 12 个 state 字段（含 imageBindings/imageElements/bindingTargetId）、`context.reset()` 后 `renderAll()` 重绘旧画面、toast、不 scheduleSave；旧 blob URL 的 revoke 与绑定 clear 后移到成功渲染之后。`splitSource` / `sampleButton` 的预清零 `selectedId/currentShotId/pendingTitle` 在失败时也恢复并重绘（规划方复核补的）。`handleProjectFile` 先 validate 再 `askDiscardEdits`，错误 toast（前 3 条 + 总数 + 当前项目未改动）→ 不改 state/localStorage/绑定；`loadSaved` 坏存档不恢复、回退示例、toast「本地存档有问题，已载入示例；原始存档仍保留。」且不覆盖原 localStorage raw；软警告可加载并 toast。
-- **验证（最终工作树实跑）**：`node --check` 4 文件 0；`npm test` **37/37**（新增 `tests/project-validation.test.mjs` 12 条）；`check:ui` **33/33**、`--import` **44/44**（新增 4 条 R2a 断言：软警告、坏 kind 不改 state/绑定、fillRect 注入提交抛错回滚并重绘、新 context 坏存档不覆盖）；`--export` **22/22**；旧 W1/W7c 断言仍过。真实样本导入仍 2298 字 / 91 镜、validate 0 errors 0 warnings；旧 `exports` 演示 JSON（缺 assets）也 0/0。**M4 复审：通过，无必须项。**
-- **边界（M4 接受）**：`roll.options` 存在但非数组目前只软警告；实测 renderer.drawChoice 会抛 TypeError，但被 loadProject 事务捕获回滚并 toast，数据不坏；下一张可顺手升为硬错误。**M4 非阻塞（未做，全文见 WORK-ORDERS R2a 节）**：坏存档只在下次修改前保留（建议另存独立键/加下载原始存档入口或改文案）；splitSource/sampleButton 恢复只有临时探针无持久断言；重拆失败时左栏 sourceInput 已是新文本而项目是旧的（既有行为）；非骰点节点缺 raw/roll 也硬拒略严；node.scene 未校验；prepare 每次 structuredClone 长稿性能待观测。
-- **下一张候选**：**R2b「localStorage 配额 / 自动保存失败可感知 + W7b binding.broken」**（已与 M4 同意先 R2a 后 R2b；origin.offset 另起小单，不混入）；用户新提的素材随行 / 多站点仍后置。本轮未做 R2b、未改 origin.offset/binding.broken。
+- **事务**：`loadProject` 现在先 validate → `structuredClone`→normalize→deriveTimeline（准备），全过才提交；提交期（含 renderAll）抛错则 `Object.assign` 恢复旧 12 个 state 字段（含 imageBindings/imageElements/bindingTargetId）、`context.reset()` 后 `renderAll()` 重绘旧画面、toast、不 scheduleSave；旧 blob URL 的 revoke 与绑定 clear 后移到成功渲染之后。`splitSource` / `sampleButton` 的预清零 `selectedId/currentShotId/pendingTitle` 在失败时也恢复并重绘（规划方复核补的）。`handleProjectFile` 先 validate 再 `askDiscardEdits`，错误 toast（前 3 条 + 总数 + 当前项目未改动）→ 不改 state/localStorage/绑定；`loadSaved` 坏存档不恢复、回退示例、软警告可加载并 toast。R2b 补修后：坏 raw 先另存独立键 `dice-reel-demo-project-v1-bad`（toast「原始存档已另存备份」）；主键在 beforeunload/下次保存仍会被示例覆盖，备份跨关闭保留（此句修正 R2a 当时“仍保留”说法）。
+- **验证（R2a 当时最终工作树实跑）**：`node --check` 4 文件 0；`npm test` **37/37**（新增 `tests/project-validation.test.mjs` 12 条）；`check:ui` **33/33**、`--import` **44/44**（新增 4 条 R2a 断言：软警告、坏 kind 不改 state/绑定、fillRect 注入提交抛错回滚并重绘、新 context 坏存档另存备份且关闭覆盖后备份仍在——最后一条在 R2b 补修后增强）；`--export` **22/22**；旧 W1/W7c 断言仍过。真实样本导入仍 2298 字 / 91 镜、validate 0 errors 0 warnings；旧 `exports` 演示 JSON（缺 assets）也 0/0。**M4 复审：通过，无必须项。**
+- **边界（M4 接受）**：`roll.options` 存在但非数组目前只软警告；实测 renderer.drawChoice 会抛 TypeError，但被 loadProject 事务捕获回滚并 toast，数据不坏；下一张可顺手升为硬错误。**M4 非阻塞（未做，全文见 WORK-ORDERS R2a 节）**：坏存档只在下次修改前保留（已由 R2b 另存独立备份键补修）；splitSource/sampleButton 恢复只有临时探针无持久断言；重拆失败时左栏 sourceInput 已是新文本而项目是旧的（既有行为）；非骰点节点缺 raw/roll 也硬拒略严；node.scene 未校验；prepare 每次 structuredClone 长稿性能待观测。
+- **后续**：R2b 已完成；`origin.offset` 另起小单；用户新提的素材随行 / 多站点后置。R2a 当时未做 R2b，见上方 R2b 最新节。
 
 ## 2026-12-17 晚 R1 真素材验收通过（当天较早，优先于更下方快照）
 
@@ -73,7 +82,7 @@
 
 ### 下一步建议（真素材验收后，等用户点名再派工单）
 
-1. **R2a 已完成（2026-12-17 晚，M4 通过）**。下一张候选 **R2b「localStorage 配额/自动保存失败可感知 + W7b binding.broken」**；`origin.offset` 另起小单（M4 不建议混进 R2a）。一次一张、经用户确认再派。
+1. **R2a、R2b 已完成（2026-12-17 晚，M4 通过）**。**下一张未派（等用户点名）**：候选如 `origin.offset` 小单、W6、W8/W9（范围按新需求重议）。一次一张、经用户确认再派。
 2. 用户新提的两项后续需求（**素材随行拉取**；**NGA / 贴吧文本+素材支持**）已记入 ROADMAP/WORK-ORDERS/账本；先按各自真实样本拆工单再排期，不默认与 R2 并行，开工前需取 NGA/贴吧真实样本核对 DOM、登录要求与图片形态。
 3. W6 继续推后；W8/W9 原「链接取页/书签脚本」的范围需按新需求重议；M1–M5 不全面铺开；不报工期/百分比。
 4. 新接手只读本页顶部最新节；下方为当天时间线与原检查单，有冲突以最新节为准。

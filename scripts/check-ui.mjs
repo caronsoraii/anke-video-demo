@@ -515,6 +515,77 @@ try {
       (await page.locator(".image-bind-thumb").count()) === beforeBadUpload.thumbs &&
       (await page.locator("#imageBindList").innerHTML()) === beforeBadUpload.bindHtml &&
       errors.length === beforeBadUpload.errors);
+
+    // R2b：故意换成声明为 PNG、却无法解码的文件，验证 broken 状态在左栏 / 右栏 / 时间线与导出检查的同步。
+    const [brokenChooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.locator('#imageBindList [data-action="bind-image"][data-asset-id="001"]').click()
+    ]);
+    await brokenChooser.setFiles({ name: "坏图.png", mimeType: "image/png", buffer: Buffer.from("R2b 坏图") });
+    await page.waitForFunction(() => (document.querySelector("#imageBindCount")?.textContent || "").includes("已绑定 1 / 2"), undefined, { timeout: 3000 });
+    const brokenToast = await page.locator("#toastStack").innerText();
+    const brokenRowText = await page.locator("#imageBindList .image-bind-row").nth(0).innerText();
+    const brokenInspectorText = await page.locator("#inspectorBody").innerText();
+    const brokenFoots = await page.locator(".shot-card.kind-image").evaluateAll((cards) => cards.map((card) => ({
+      title: card.getAttribute("title") || "",
+      foot: card.querySelector(".sc-foot")?.innerText || ""
+    })));
+    const brokenFoot001 = brokenFoots.find((item) => item.title.includes("001"));
+    const brokenFoot002 = brokenFoots.find((item) => item.title.includes("002"));
+    await ok("R2b 图片解码失败后标为无法显示并同步左栏右栏时间线",
+      brokenToast.includes("无法显示") &&
+      brokenToast.includes("换一张") &&
+      (await page.locator("#imageBindCount").innerText()) === "已绑定 1 / 2" &&
+      brokenRowText.includes("无法显示") &&
+      brokenRowText.includes("坏图.png") &&
+      !brokenRowText.includes("已绑定") &&
+      (await page.locator('#imageBindList img[src^="blob:"]').count()) === 1 &&
+      brokenInspectorText.includes("无法显示") &&
+      !brokenInspectorText.includes("已绑定") &&
+      (await page.locator("#inspectorBody .image-binding-preview").count()) === 0 &&
+      !((await page.locator("#inspectorBody .lock-result-line").getAttribute("class")) || "").includes("pass") &&
+      brokenFoots.length === 2 &&
+      !!brokenFoot001 && brokenFoot001.foot.includes("无法显示") && !brokenFoot001.foot.includes("已绑定") &&
+      !!brokenFoot002 && brokenFoot002.foot.includes("已绑定") && !brokenFoot002.foot.includes("无法显示"));
+
+    await page.click("#exportButton");
+    await page.waitForSelector("#exportModal:not([hidden])");
+    const brokenNotice = await page.locator("#exportImageNotice").innerText();
+    await ok("R2b 无法显示的图片计入缺失并禁用导出",
+      (await page.locator("#exportStart").isDisabled()) &&
+      brokenNotice.includes("{{img:001}}") &&
+      brokenNotice.includes("无法显示") &&
+      brokenNotice.includes("1 张图片未绑定") &&
+      brokenNotice.includes("请回到左侧本地图片绑定"));
+    await page.click("#exportCancel");
+    await page.waitForSelector("#exportModal", { state: "hidden" });
+
+    const [recoverChooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.locator('#imageBindList [data-action="bind-image"][data-asset-id="001"]').click()
+    ]);
+    await recoverChooser.setFiles({ name: "重新绑定.png", mimeType: "image/png", buffer: SELF_MADE_PNG });
+    await page.waitForFunction(() => (document.querySelector("#imageBindCount")?.textContent || "").includes("已绑定 2 / 2"), undefined, { timeout: 3000 });
+    await page.waitForFunction(() => {
+      const row = document.querySelector("#imageBindList .image-bind-row");
+      return !!row && row.textContent.includes("重新绑定.png") && !row.textContent.includes("无法显示");
+    }, undefined, { timeout: 3000 });
+    await page.waitForTimeout(300);
+    const recoveredRowText = await page.locator("#imageBindList .image-bind-row").nth(0).innerText();
+    const recoveredInspectorText = await page.locator("#inspectorBody").innerText();
+    const recoveredFoots = await page.locator(".shot-card.kind-image .sc-foot").allInnerTexts();
+    await page.click("#exportButton");
+    await page.waitForSelector("#exportModal:not([hidden])");
+    const recoveredNotice = await page.locator("#exportImageNotice").innerText();
+    const recoveredStartDisabled = await page.locator("#exportStart").isDisabled();
+    await page.click("#exportCancel");
+    await page.waitForSelector("#exportModal", { state: "hidden" });
+    await ok("R2b 重新选择有效图片后恢复已绑定与导出",
+      recoveredRowText.includes("已绑定") && !recoveredRowText.includes("无法显示") &&
+      recoveredInspectorText.includes("已绑定") && !recoveredInspectorText.includes("无法显示") &&
+      recoveredFoots.length === 2 && recoveredFoots.every((text) => text.includes("已绑定") && !text.includes("无法显示")) &&
+      recoveredStartDisabled === false &&
+      recoveredNotice.includes("已绑定 2 张图片"));
   }
   const beforeImage = await hashCanvas();
   await page.locator("#sourceInput").fill("# 占位自检\n\n雨下了整晚。\n{{img:001}}");
@@ -586,17 +657,93 @@ try {
       title: await startupPage.locator("#headerTitle").innerText(),
       toast: await startupPage.locator("#toastStack").innerText(),
       stored: await startupPage.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1")),
+      backup: await startupPage.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1-bad")),
       canvasVisible: await startupPage.locator("#previewCanvas").isVisible()
     };
+    // 关闭前 beforeunload 会按正常流程保存示例项目并覆盖主键；独立备份键必须仍逐字保留坏 raw。
+    await startupPage.evaluate(() => window.dispatchEvent(new Event("beforeunload")));
+    const startupAfterUnload = {
+      stored: await startupPage.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1")),
+      backup: await startupPage.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1-bad"))
+    };
     await startupContext.close();
-    await ok("R2a 启动时遇坏存档不恢复、不覆盖并提示用户",
+    await ok("R2a 启动时遇坏存档不恢复、另存备份且关闭覆盖后备份仍在",
       startupState.source.includes("雾港的雨") &&
       startupState.title.includes("雾港夜班邮局") &&
       startupState.toast.includes("本地存档有问题") &&
-      startupState.toast.includes("原始存档仍保留") &&
+      startupState.toast.includes("原始存档已另存备份") &&
       startupState.stored === r2aBadArchiveRaw &&
+      startupState.backup === r2aBadArchiveRaw &&
       startupState.canvasVisible &&
+      startupAfterUnload.stored !== r2aBadArchiveRaw &&
+      startupAfterUnload.stored?.includes("雾港夜班邮局") &&
+      startupAfterUnload.backup === r2aBadArchiveRaw &&
       startupErrors.length === 0);
+  }
+  if (!withExport) {
+    // R2b 自动保存：临时让项目存储键的 setItem 抛出配额错误，验证首次提示、常驻错误态、去重与恢复。
+    const storedBeforeSaveFailure = await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1"));
+    let saveFailureOk = false;
+    try {
+      await page.evaluate(() => {
+        window.__r2bOriginalSetItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+          if (key === "dice-reel-demo-project-v1") throw new DOMException("配额已满", "QuotaExceededError");
+          return window.__r2bOriginalSetItem.call(this, key, value);
+        };
+      });
+      const clickInactiveStyle = async () => {
+        const activeStyle = await page.locator(".style-switch button.is-active").getAttribute("data-style");
+        const nextStyle = activeStyle === "novel" ? "collage" : "novel";
+        await page.locator(`.style-switch button[data-style="${nextStyle}"]`).click();
+      };
+      const countSaveFailureToasts = () => page.locator("#toastStack .toast").evaluateAll((nodes) => nodes.filter((node) => node.textContent.includes("自动保存失败")).length);
+      await clickInactiveStyle();
+      await page.waitForTimeout(450);
+      const failedToastText = await page.locator("#toastStack").innerText();
+      const failedToastCount = await countSaveFailureToasts();
+      const failedStatusText = await page.locator("#saveStatus").innerText();
+      const failedStatusClass = (await page.locator(".status-left").getAttribute("class")) || "";
+      const failedStored = await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1"));
+      await clickInactiveStyle();
+      await page.waitForTimeout(450);
+      const repeatedToastCount = await countSaveFailureToasts();
+      const repeatedStatusText = await page.locator("#saveStatus").innerText();
+      const repeatedStatusClass = (await page.locator(".status-left").getAttribute("class")) || "";
+      await page.evaluate(() => {
+        Storage.prototype.setItem = window.__r2bOriginalSetItem;
+        delete window.__r2bOriginalSetItem;
+      });
+      await clickInactiveStyle();
+      await page.waitForTimeout(450);
+      const recoveredStatusText = await page.locator("#saveStatus").innerText();
+      const recoveredStatusClass = (await page.locator(".status-left").getAttribute("class")) || "";
+      const recoveredStoredRaw = await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1"));
+      const recoveredStored = recoveredStoredRaw ? JSON.parse(recoveredStoredRaw) : null;
+      const recoveredActiveStyle = await page.locator(".style-switch button.is-active").getAttribute("data-style");
+      saveFailureOk =
+        failedToastText.includes("自动保存失败") &&
+        failedToastText.includes("保存项目") &&
+        failedToastCount === 1 &&
+        failedStatusText.includes("自动保存失败") &&
+        failedStatusText.includes("保存项目") &&
+        failedStatusClass.includes("is-error") &&
+        failedStored === storedBeforeSaveFailure &&
+        repeatedToastCount === 1 &&
+        repeatedStatusText.includes("自动保存失败") &&
+        repeatedStatusClass.includes("is-error") &&
+        recoveredStatusText.includes("项目已自动保存") &&
+        !recoveredStatusClass.includes("is-error") &&
+        !!recoveredStored && recoveredStored.theme?.style === recoveredActiveStyle;
+    } finally {
+      await page.evaluate(() => {
+        if (window.__r2bOriginalSetItem) {
+          Storage.prototype.setItem = window.__r2bOriginalSetItem;
+          delete window.__r2bOriginalSetItem;
+        }
+      }).catch(() => {});
+    }
+    await ok("R2b 自动保存失败会提示并保持错误态，恢复成功后复位", saveFailureOk);
   }
   await ok("整个回归期间页面无脚本错误", errors.length === 0);
   console.log(`界面回归完成：${passed} 项通过${withExport ? "（含真实短导出）" : ""}。`);
