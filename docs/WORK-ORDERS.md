@@ -55,7 +55,7 @@
 | W7g | NGA 保存页 HTML 适配（仅楼主、文件导入、无网络） | W7f | ✅ 2026-12-17 M4 二次复审通过，已 commit/push；四档 62/62、48/48、70/70、22/22 |
 | W7p | NGA 登录态真机探针（W7h/W8 前置，无产品代码） | W7g | ✅ 2026-12-17 M4 唯一最终结论通过；A/A'/B/C/D 全接受；已清理；W7h/W8 放行（先 W7h 后 W8） |
 | W7h | NGA 正文图片代理 + 前端「拉取正文图片」 | W7p | ✅ 2026-12-18 M4 唯一最终结论通过；commit 6e70161 已 push；四档 77/59/81/22；真实 30 URL/35 图通过 |
-| W8 | 链接导入（NGA、仅楼主、多页；CDP + 用户登录） | W7h | ✅ 2026-12-18 M4 唯一结论通过；已派 w8-executor 实现中 |
+| W8 | 链接导入（NGA、仅楼主、多页；CDP + 用户登录） | W7h | ✅ 2026-12-18 M4 实现复审通过；commit 14d54a2 + 验收修正 d6ba2e4；四档 96/82/104/22；真实 1–2 页通过（13 楼/115 图） |
 | W9 | 书签脚本（参考） | W4 | 纲要 |
 | M1 系列 | 解析器规则扩展 | 需要真实样本 | 暂缓 |
 
@@ -1278,9 +1278,9 @@ M4 结论：**退回（必须项 4 条）**；上一轮 7 条必须项经其独�
 
 ---
 
-## W8（工单；M4 审阅通过，已派 w8-executor）：NGA 链接导入（CDP + 用户登录态，仅楼主，单页/≤20 页）
+## W8（完成，M4 通过；真实一次性验收通过）：NGA 链接导入（CDP + 用户登录态，仅楼主，单页/≤20 页）
 
-**状态**：2026-12-18 M4 唯一结论：**工单通过，可派 `w8-executor`，按工单执行、不放宽**；实现中。W7h 已通过并收尾（commit 6e70161/b785244）。
+**状态**：2026-12-18 M4 工单通过 → `w8-executor` 实现 → lead 独立复跑 95/81/103/22 后 M4 实现复审通过 → commit 14d54a2 → 用户在场真实一次性验收发现 2 项修复并修正（d6ba2e4）→ 最终四档 96/82/104/22，真实复跑通过。W7h 已通过并收尾（commit 6e70161/b785244）。
 
 **必须项清单（M4 审阅只看这段；详写/验收见下）**
 1. 抓取固定走 CDP 专用可见 Chrome → `page.goto` → 等站点自己的 403→JS 跳转/渲染完成（轮询 `.postbox`，超时失败）→ `page.content()`；**禁止 `context.request.get` 取正文、构造 `rand` 或改请求绕 403/验证码**；登录失效/页码错/验证码即可读失败、不自动重试/不轰炸；页面请求串行且间隔≥1s；页面仅 `bbs.nga.cn`。
@@ -1323,3 +1323,9 @@ M4 结论：**退回（必须项 4 条）**；上一轮 7 条必须项经其独�
 6. `git status` 只允许工单列出的文件；不 commit/push（等 lead 自检/ M4 唯一结论）。完成后回固定 5 行（改动/验收含新条数/未完成/不符/建议）；如与工单口径冲突直接报，不自行放宽。
 
 **完成定义**：用户可点「链接导入」输入 NGA 帖子 URL 和显式起止页（≤20），由本地 server 的专用 CDP Chrome（登录态）串行 page.goto 并等待站点渲染后取 DOM；先以普通第1页 #0 确认楼主/校验 authorid，逐页按 UID 只留楼主，逐页带全局 imageStart 编号，合并 blocks/floors 后只 linearize 一次；全局占位/资产/offset/楼层号正确（authorid 语义只称作者页序号），author fallback 为 UID；累计 >999 即时停；所有失败/取消/超限/校验硬错都零副作用，只有全部成功才确认→loadProject；成功后 W7h 检测提示/手动拉图，不自动拉图。现有文件导入/文本导入/旧四档与 W7h 行为不变；不自动访问真实 NGA，真实验收按用户在场另行留脱敏数字。
+
+**W8 结果（2026-12-18）**：M4 工单通过后由 `w8-executor` 实现；lead 独立复跑 95/95、81/81、103/103、22/22，M4 实现复审唯一结论通过（抽查安全边界：URL 模板/正整数校验、清除目录严格校验、CDP commandline profile 比对；非阻塞：injected 只校验 basename、buildNgaPageUrl 将来放宽需改 URLSearchParams）。已提交 push **14d54a2**「W8：NGA 链接导入…」。**真实一次性验收（用户在场并手动在骰幕专用 Chrome 登录 NGA 后）**又发现并修复 2 项，提交 push **d6ba2e4**：
+1. 普通 Chrome 未带 `--enable-automation` 时 `Browser.getBrowserCommandLine` 报错，旧 `browserUsesProfile` 吞错→false，会误拒正常专用 Chrome。修复：回退 `SystemInfo.getInfo().commandLine` 解析同一 `--user-data-dir=` 并严格比对固定 profile；新增 Node 单测（96/96）。仍不读/不记 Cookie，仍禁 `--no-sandbox`。
+2. 真实普通页 1–2 导入得 `linear.assets=116`，但项目实际 image 节点/assets=115（`source.text` 116 个占位中 115 独占行、1 个为行内 `{{img:NNN}}`，按既有合约留正文不拆节点）。旧成功 summary 误用 `linear.assets.length` 报 116，与 W7h 检测 115 矛盾。修复：summary 改按候选项目 image 节点数（=项目 assets 数）；新增 check-ui 行内+独立图夹具（summary 与检测均为 1，不能误报 2），DATA-CONTRACT 已记口径。
+**真实验收最终脱敏数字（tid=39582158，普通页 1–2；用户手动登录；无 cookie/正文/图片字节留证）**：对话框 1–2 页生效；两次 `next`（确认普通 page1 复用 + page2），页面真实 page.goto 串行（≥1.1s）；成功「已导入 NGA 链接：13 楼、115 张正文图（仅楼主）」；随后 W7h 提示「检测到 115 张正文图（105 个不同地址）」，**未点「拉取正文图片」→ `/api/nga-image` 请求 0**；项目 nodes 444、images/assets 115、unique src 105、warnings 0；116 个占位中 115 独占行+1 行内；dialog 成功关闭；pageerror 0、console error 0；无 confirm（当前无 dirty 修改）。真实验收发现环境限制：DSH 子进程令牌下由服务 spawn 的可见 Chrome 因 crashpad/系统访问限制启动失败（`browser/open` 503；我们试过 Start-Process/Explorer/WMI 均被同一令牌限制，未用 `--no-sandbox` 于产品/稳定 profile，仅曾用临时 ASCII profile 做过诊断）；最终改由**用户在桌面手动执行相同 Chrome 参数（无 `--no-sandbox`，独立固定 profile）**登录，产品 `connectOverCDP` 连接/导入全通。普通用户在桌面终端运行 `browser/open` 预期正常，但本 DSH 运行环境未见证自动启动；真实登录会话/临时 profile 已按用户同意处理，临时脚本日志已清。
+**最终四档（lead 独立实跑，最终 d6ba2e4 工作树；exit 0）**：`node --test tests/*.test.mjs` **96/96**（77+18+1 回退单测）；`check:ui` **82/82**（59+22+1 行内计数）；`--import` **104/104**（81+22+1）；`--export` **22/22**（首次因 Windows 对刚写文件的瞬时锁 EPERM 在退场清理失败，等待/删除后单独重跑通过，非断言失败；日志/临时产物已清）。旧四档 77/59/81/22 → 96/82/104/22，只增不减；无新增依赖；CI 零真实 NGA。工作树干净，已 push d6ba2e4。
