@@ -51,6 +51,7 @@
 | W4b | HTML 线性化 origin.offset 去字符串搜索（契约正确性小修） | W4R、R2b | 已完成（2026-12-17 晚，M4 通过、无必须项） |
 | W7d | 本地图片绑定持久化到 IndexedDB（素材随行前置） | W7c、R2b | 已完成（2026-12-17 晚，M4 通过） |
 | W7e | 导出带图项目包（客户端 ZIP store，零依赖） | W7d | 已完成（2026-12-17 晚，M4 通过） |
+| W7f | 导入带图项目包（读取侧校验→现有 loadProject/bindImageFile） | W7e | 已展开，待派发（2026-12-17 晚） |
 | W8 | 链接取页（参考） | W4 | 纲要 |
 | W9 | 书签脚本（参考） | W4 | 纲要 |
 | M1 系列 | 解析器规则扩展 | 需要真实样本 | 暂缓 |
@@ -914,6 +915,80 @@ const result = await page.evaluate(async ({ origin, html }) => {
 - 关键实现：`downloadProjectBundle()` 入口同步取 `projectJson`、plan、createdAt 后只读快照；1 MiB `file.slice().arrayBuffer()` 分块 feed CRC；Blob parts 直接引用原 File；`#saveButton` 原样保留；全程不调 `saveLocalNow`、不写 localStorage/IndexedDB、不改 project/bindings/elements、不发网络（只 `state.bundleBusy` + 按钮 disabled/aria-busy）。manifest 完整 path、missing 原因、创建时间、project schema/title；缺图 toast、全成功 toast、超限/读失败 catch。
 - 规划方独立验收（未提交工作树）：node --check 6 文件 0；`npm test` **50/50**（+5：CRC 已知/分块、ZIP store 往返/坏名/重名/CRC 损坏、safeKey 危险/编码/空、超长 hash/两 asset 唯一/扩展回退/W7a match、manifest 混合 missing/去重/400MiB+1 拒）；`check:ui` **45/45**（+2）；`--import` **57/57**；`--export` **22/22**（完整走完，日志 `.tmp-tests/w7e-review-export.log`）；页面 errors 0；exports/jobs 0、preview 13 tracked 不变。带 `W7E_SAMPLE_DIR` 新生成真实下载 zip 后 Python `zipfile` 独立校验：3737 B、sha256 `e1c402c4…`、`testzip() is None`、namelist 4 全 ASCII、project.json bytes==保存 JSON（1997 B sha256 `e42cad89…`）、两张 assets 各 69 B 等于 SELF_MADE_PNG、无 imageData/data:image/blob；解压到 `.tmp-tests/w7e-planner-extracted` 后 `matchImageNames` matched2/ambiguous0/unmatched0；子代理另做真 UI 解压文件夹绑定 2/2 探针。
 - **M4 复审：通过，无必须项。** 独立核了 CRC/safeKey 边界/非法条目名 8 拒/Python zipfile 5 条边界包/扩展 fallback/zip-store 字段偏移/plan 只读/入口快照/分块与只读状态。非阻塞（已记 HANDOFF）：W7f 导入外部 zip 必须对 parseStoredZip 出的每个 name 补 `validateZipEntryName`；`projectJson` 在 busy 判断前会多序列化一次无害；`createBundlePlan` 拒绝非 000–999 assetId，空 assetId 的畸形 image 节点被静默跳过（不入包/missing，边界补入 DATA-CONTRACT）；400MiB 只按 file.size 未计每条约 100B ZIP 开销；svg 白名单维持。
+
+---
+
+## W7f 导入带图项目包（读取侧校验，复用现有 loadProject / bindImageFile）
+
+**目标**：工具栏新增「打开带图项目包」：选本地 `.zip` → 校验 → 打开发包内项目，并把包内图片用现有 W7d/W7b 绑定/解码/落库路径接回来。**做完后素材随行用户闭环：导出带图包 → 换电脑/清缓存 → 导入包 → 图片恢复并重新落库。** 本单只读用户本地选的 zip，不涉及远程拉取（无需向用户确认）；不做远程拉取/后续扩展。
+
+**基线（2026-12-17 晚，HEAD `a903f74`，main=origin/main，工作树干净）**：`npm test` **50/50**、`check:ui` **45/45**、`--import` **57/57**、`--export` **22/22**。环境同前：`mcp__python__run_code` subprocess + `TEMP/TMP/TMPDIR=D:\DSworkspace\.tmp-tests`；`--export` 全跑约 4 分钟。
+
+**M4 定向（2026-12-17 晚回信，必须遵守）**：
+
+### 两阶段事务（核心）
+1. 读 zip（先文件大小检查）→ 2. `parseStoredZip` → 3. 逐 name `validateZipEntryName` → 4. 校验 manifest/project/映射 → **5. 全部通过才 `askDiscardEdits("打开项目")`** → 6. `loadProject(project)`（复用 R2a validate/normalize/deriveTimeline/提交回滚）→ 7. 逐个 `bindImageFile(id,file)` → 8. 汇总 toast。
+- **第 1–4 步全程不碰 state**（不改项目/绑定/blob URL/缓存/画面/localStorage）；任何硬错直接 toast 返回，不得弹 confirm。
+- 第 6 步失败由现有 R2a `loadProject` 回滚兜住。
+- 第 7 步**不做第二套事务/不回滚项目**：单独图 decode 失败只退化为 R2b `broken`（项目已打开、图片未绑定/无法显示），与 W7e 缺图不拦一致。
+
+### 入口与交互
+- 新增独立按钮 `#openBundleButton`「打开带图项目包」+ hidden `<input id="bundleInput" type="file" accept=".zip,application/zip">`；**不动** `#openButton`/`#projectInput`/`#fileInput`。按钮放 `.top-actions`，与「打开项目」相邻或合适位置；不要塞进导出视频弹窗。
+- 文件 `change` → `handleBundleFile(file)`：取后清空 input.value 以便重选同文件；busy 锁防连点（建议独立 `state.bundleImportBusy` 或安全复用 W7e 模式；导出/导入不能并发互踩），按钮禁用+aria-busy，finally 恢复；所有异常 catch 成可读 toast（不 pageerror）。
+- `askDiscardEdits` 用与 `handleProjectFile` 相同文案（`askDiscardEdits("打开项目")`），**必须排在第 1–4 步全部通过之后**、loadProject 之前；用户取消则当前 state 完全不动。
+- 选文件取消/空文件/非 zip/解析错都只 toast、不影响当前项目。**不改变**「打开项目」JSON 入口与「导出带图项目包」/「保存项目」行为。
+
+### 硬错（拒绝整包，当前项目/绑定/blob URL/缓存/画面/localStorage 全不变）
+- zip 文件 `file.size > 512 MB`（在 `arrayBuffer()` 前按 file.size 拦）或 ZIP 条目数 `> 2000`（防 zip bomb/海量小条目；可在 parse 前从 EOCD 预读或紧接 parse 后，但任何状态下不得开始绑定/加载）。
+- `parseStoredZip` 抛错：非 store/method!=0、加密 flag、CRC 不符、local 与 central 不一致、截断、重复条目等（现有解析器错误沿用）；**任何条目名都必须过 `validateZipEntryName`**（非 ASCII、`/` 开头、盘符、反斜杠、空段、`.`/`..`、Windows 非法字符一律拒）——这是 W7e 留下的读取侧缺口，必须补上。
+- 条目名重复（parse/校验都要拦）；缺 `dice-reel-bundle/project.json` 或 `dice-reel-bundle/manifest.json`；**`project.json` 条目解压字节 > 64 MiB 或 `manifest.json` 条目 > 4 MiB 直接拒**（JSON.parse 前按字节长度；合法 `data:` 内联 src 可能让项目 JSON 有几十 MB，留足余量，不能因 `data:image/` 文本误拒）。
+- manifest 非合法 JSON 或结构非法（须对象；`assets`、`missing` 须数组；必填字段类型合理；不合法直接拒）；`format !== "dice-reel.bundle/1"`。
+- `manifest.assets[].path` 与实际条目名**不逐字相等**、或不在 `dice-reel-bundle/assets/` 下、或指向不存在的条目；**不得用 path 拼文件系统路径**（全程内存，不解压到磁盘）。
+- `manifest.assets[].id` 非 `000–999` 或重复；`manifest.assets[].size` 与解压字节长度不符。
+- `manifest.assets[].key !== imageMatchKey(project.assets[id].src)`（src 必须取自**包内 project.json** 对应 asset，不信 manifest 自称）。
+- 包内 `project.json` JSON.parse 失败、非对象、`validateProject(project).ok === false`（硬错部分），或 `manifest.project.schema !== project.schema`。
+- **递归扫描 project 对象，存在键名严格等于 `imageData` 的属性（任意层级）即硬拒**（W7b 的临时导出字段只在顶层；项目 schema 没有该键，任何层出现都属伪造/串味；JSON.parse 产物无环，字符串值直接跳过）。**不得因出现 `data:image/` 字符串而拒**：`assets[].src` 为 data URL 或 `source.text`/`nodes[].raw` 出现该文本是 W7a/原文的合法内容，必须放行（M4 2026-12-17 裁决；只拒名为 `imageData` 的键）。
+- 以上任一失败：toast 可读（建议说明是「带图项目包无法导入：…」），**不调用 askDiscardEdits/loadProject/bindImageFile/IDB 写入**，不改 localStorage；页面无 pageerror。旧 R2a 回滚、W7d 缓存等全部保持。
+
+### 警告（可导入；toast/汇总与 manifest 保留）
+- 多余条目（不属 `project.json`、`manifest.json`、`manifest.assets[].path`）：只记录、不绑定、不落盘/不写 IDB；不能因它报错。
+- `manifest.missing` 与包内容/项目不吻合：声明缺图但其实 assets 有同 id / 声明有但找不到或项目 image 节点不在 assets∪missing / 重复矛盾等，警告不拦。
+- `manifest.assets[].id` 在 `project.json` 没有对应 image 节点（不绑定/忽略该文件），警告。
+- `manifest.project.title` 与 project.json.title 不一致（警告，用 project.json 的实际 title）。
+- `project.json` 的 R2a 软警告原样透出（汇总 toast 可合并）。
+- 包内图片字节**损坏（decode 失败）不拒整包**：loadProject 成功后 bindImageFile 会走 R2b `broken`（UI 显示无法显示、拦视频导出、可重选）；旧缓存同 key 不删，decode 失败不 put。缺图不拒整包。
+- 若 `file.size > 200 MiB` 可额外 toast「包较大，导入可能需要几秒」提示（非必须断言）。
+
+### 合法包 → 绑定/缓存（复用，不新增 source）
+- `const bytes = new Uint8Array(await file.arrayBuffer())` 后 parse（512MB 上限先拦）；每个 included asset `new File([bytes], manifest.assets[i].originalName, { type: manifest.assets[i].type || "" })`，先确认字节长度==manifest.size（已硬校验），`id` 对应 project image 节点。
+- 对每个有效 id 调现有 `bindImageFile(id,file)` → 自动 `loadBindingImage` decode 成功→`persistBindingImage` 写入 IndexedDB；不需要新写缓存代码。若 bindImageFile 当前不返回 promise，可让它 return `loadBindingImage` 的 promise 以便导入等待 decode（其它调用忽略返回值即可）。
+- 超单图 20 MB / 单项目 300 MB / IndexedDB 配额失败：沿用 W7d 标 `cacheNote="not-persisted"` + 既有 toast，**不拒整包**，当前会话仍可用；刷新可能丢的行为不变。
+- 旧缓存同 key：decode 成功后 put 覆盖（导入胜出）；decode 失败不 put、旧记录保留（刷新可能回到旧图）；last-success 语义与 W7d 相同。**导入的 binding 仍 `source:"session"`**，本次会话显示「本次选择」，落库后刷新「来自上次缓存」。不改 W7d 文案/新增来源。
+- loadProject 成功后旧 URL revoke 沿用现有实现（成功路径 setTimeout0）；在 `loadProject` 成功后先做的自动缓存恢复可能给包内 id 带来旧 binding，调用 bindImageFile 覆盖时按现有 URL 回收/identity 守护，不得出现已被撤 URL 的 `<img>` console error。若先挂载自动恢复会影响导入，可让 loadProject 接受可选参数（不破坏其它调用与 R2a 回滚），但不要另写 loadProject 或改变旧行为。
+- **缺失 vs 本机缓存 + 汇总 toast（M4 提醒：按 plan 即时算，不等 decode、不改 bindImageFile 返回值）**：loadProject 会按 key 从本机 IndexedDB 恢复旧绑定；manifest.missing 的图若有本机缓存恢复要如实计入恢复数而非仍缺。成功路径 toast 要能区分三类（允许文案微调，但须有这些数字语义）：
+   - **随包导入 N 张**：`N = manifest.assets.length`（包内声明的随包图片条数；逐项 `bindImageFile` 立即建 binding，decode 失败由 R2b「这张图片无法显示，请换一张」toast 单独提示，不在汇总里等它）。
+   - **从本机缓存恢复 M 张**：`M = loadProject(project)` 之后、逐项 `bindImageFile` 之前，`state.imageBindings` 中 `source === "cache"` 的条数；manifest.missing 的 id 若有旧缓存会体现在这里。
+   - **仍缺 K 张**：逐项 `bindImageFile` 之后，`state.project.nodes` 的 image 节点中仍没有 `state.imageBindings.get(assetId)` 的数量（含 manifest.missing 且无本机恢复；不含已建 binding 但随后 decode 失败的 broken，那种由 R2b 单独 toast）。
+   - 例：W7e 缺图包在清空本地缓存后导入 → N=0、M=0、K=2；成功 2 图包在清空缓存后导入 → N=2、M=0、K=0；无图片项目三类皆 0 不报错。注意 M 是导入覆盖前 loadProject 时的恢复数：同 key 本机缓存与包内都有时，先计入 M，随后 bindImageFile 覆盖为包内 session binding 并计入 N；按这个发生顺序表述，不宣称 N+M+K 严格等于去重节点数。
+
+**允许改动**：`src/web/app.js`、`src/web/index.html`、必要时 `src/web/styles.css`、`src/core/zip-store.js`（读取辅助/让 parse 端校验 name）、`src/core/project-bundle.js`（建议加 `validateBundle`/`planBundleImport` 纯函数）、新增测试（如 `tests/import-bundle.test.mjs`）、`scripts/check-ui.mjs`、`docs/DATA-CONTRACT.md`。不新增依赖、不碰 server/renderer/视频导出/远程拉取/W7e 导出行为。
+
+**验收**
+1. **单测（新增约 10 条，目标 `npm test` 60/60；M4 范围 +8~10、58–60 均可，覆盖必须全）**：
+   - 恶意/非法 zip：路径穿越条目名、非 ASCII、绝对路径、盘符、反斜杠、空段/`.`/`..`、重复条目（会需要测试本地写 raw zip 构造辅助，绕过 `buildStoredZip` 的写侧拒绝）；deflate/加密/CRC 损坏/截断；条目数 >2000、文件 size >512MB 纯函数限额。
+   - `validateBundle`（建议命名）纯函数：缺 project/manifest、format 错、path≠实际条目名/越出 assets 目录/指向不存在条目、id 非法或重复、size 不符、key 与 project.assets[id].src 不匹配、project schema 与 manifest 不一致、`validateProject` 硬错、**递归键名 `imageData` 拒绝（顶层 + 嵌套 `project.meta.imageData` 各测）**、project.json >64MiB / manifest.json >4MiB 拒；**字符串 `data:image/` 不拒**；extra 条目只警告不计映射；missing 不吻合/title不一样/id无 image 节点等只警告；多余条目不读入绑定。
+   - **合法往返**：用 W7e `buildStoredZipParts`/真实夹具 createBundle 的包 → 校验通过 + 映射（id/path/bytes/File originalName/type/size）正确；缺图包通过且 missing映射；`File` 字节与包内一致。
+   - **data URL src 正向回归**：构造 `assets[].src = "data:image/png;base64,..."` 的合法项目 → 用 W7e 导出辅助成包 → W7f 校验必须**通过**；该 asset `manifest.key === null`、`safeBundleKey(null) === "image"`、其 path 为 `dice-reel-bundle/assets/<id>-image.<ext>`；两个 key null 的 asset 靠 assetId 前缀区分；`data:image/` 出现在 src/source 合法，不得再被嗅探拒绝。此条防止以后有人把 data:image 检查加回。
+   - W7a/W7e 回归：现有 `buildStoredZip` 自己拒坏名；新 `parseStoredZip`/校验不能放宽，合法 W7e 包仍通过；原50条不变。
+2. **check-ui 新增恰好 3 条 → `check:ui` 48、`--import` 60、`--export` 22 不变**（都在 `if (!withExport)` 内；插入点固定在 **W7d F 断言之后、W7d 块 `}` 之前**，此时 0/2、IDB 0；可复用该块里已捕获的 `w7eBundleBytes`（W7e B 成功包）和 `missingBundleBytes`（W7e A 缺图包），它们在同一块作用域）：
+   - **W7f A 成功导入并落库**：`#bundleInput.setInputFiles({name:"骰幕素材包-图片绑定自检.zip",mimeType:"application/zip",buffer:w7eBundleBytes})`（从 W7d F 后空缓存 0/2 起）→ 等 `#imageBindCount`「已绑定 2 / 2」、两行含原文件名+「本次选择」、toast 汇总含随包导入 2/本地恢复0/仍缺0、无pageerror；localStorage/项目标题/JSON 对应 w7e 包 project；IDB 2 条（名称重新绑定.png/手动选图.png）。随后 `page.reload({waitUntil:"networkidle"})` → 2/2、两行「来自上次缓存」、IDB2、缩略图2。**一个 `ok` 包含前后**。
+   - **W7f B 坏包不动现状**：A reload 后 2/2、IDB2、url/画布/localStorage 先快照。构造/送入至少5类坏包：① 路径穿越条目名（须真到 validation/parse 拒绝，不是只造普通坏zip）；② 缺 manifest；③ manifest.assets.path 与条目名不符；④ project.json 顶层伪造 `imageData`；⑤ 嵌套 `project.meta.imageData`（验证递归扫描；**不要再用 `data:image/` 当坏包**）；逐次 `#bundleInput.setInputFiles`，等对应可读 toast，每次断言当前项目标题/`#imageBindCount`2/2/行文本/缩略图 blob src/画布 hash/IDB记录/localStorage 与快照完全相等、errors.length 不增、无 download。**最好在其中一个前做一次 UI dirty 编辑并统计 dialog 未弹出**（证明硬错早于 askDiscardEdits；全局 page.on dialog 自动接受，需另统计），之后可 reload/undo 还原继续。构造恶意名可写本地 raw-zip 辅助，不得改生产 `buildStoredZip` 放松安全。
+   - **W7f C 缺图包可开+可再导出**：B 后（若 dirty 先恢复）点 `#imageCacheClearButton` confirm 清到 IDB0/0/2；送 `missingBundleBytes`（W7e A 缺图包）→ `#imageBindCount`0/2、项目打开（title 图片绑定自检）、两行未绑定、toast 汇总随包0/本地恢复0/仍缺2；再点 `#saveBundleButton` 捕获 download 并 parse，`manifest.assets.length===0`、`missing.length===2`。最后仍0/2、IDB0，让后面既有占位测试不受影响；**不得改 W7d A–F/W7e A-B 既有断言或计数**。
+3. **四档实跑**：`node --check` 新/改 js 0；`npm test` **60/60**（若实际分组8–9也须报真数并覆盖全）；`check:ui` **48/48**；`--import` **60/60**；`--export` **22/22**（完整跑完并清临时输出）；console/pageerror 0；git status 仅允许文件。**`--export` 不跑 `!withExport` 的 W7f A-C，保持22。**
+4. **独立外部 ZIP 交叉验证（不进 npm test，但必须做）**：用系统 Python `zipfile` 生成/修改 `.tmp-tests/w7f-*.zip` 真外包装再喂 `#bundleInput`（或同一 validation 入口）：至少 deflate 包、加密 flag 包、含 `../` 条目名包、CRC 损坏包；确认全部可读拒绝、当前状态不变。再用 W7e 真实导出 `w7e-sample.zip` 作合法外部包导入成功；`.tmp-tests` 不入库。记录路径与结果。
+5. **DATA-CONTRACT**：§7 新 W7f 段写入口/上限(512MB,2000)/硬错与警告/读取侧逐名 validate/两阶段事务/只读校验/复用 loadProject+bindImageFile/无新 source/decode broken/缺图+本机缓存恢复计数/不联网/安全边界；明确现在没做远程拉取。README/HANDOFF/ROADMAP/WORK-ORDERS 由规划方收尾同步。
+
+**完成定义**：用户可在工具栏选 W7e 导出的 `.zip`，校验后打开项目、2/2 图片恢复为本次选择，刷新来自 IndexedDB；坏包（路径穿越/缺 manifest/path不符/imageData）硬拒且旧项目、绑定、缓存、画面、localStorage 全不变；缺图包可打开且 toast/可再导出；纯单测覆盖读取侧安全+manifest映射+合法往返；UI +3 →48/60/22；四档通过；Python 外部包拒绝验证记录在案；不新增依赖，不做远程拉取、解压到磁盘、deflate/加密包支持或格式迁移。**（W7f 完成后素材随行导出→换机→导入→落库闭环；不包含“只存 HTML 自动下载远程图”。）**
 
 ---
 
