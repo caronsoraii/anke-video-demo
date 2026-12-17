@@ -7,6 +7,7 @@ import { createDemoServer } from "../src/server.mjs";
 import {
   NGA_LINK_CDP_PORT,
   NGA_LINK_MIN_GAP_MS,
+  browserUsesProfile,
   buildNgaBrowserArgs,
   defaultNgaBrowserProfileDir,
   isDedicatedProfileDir,
@@ -585,4 +586,37 @@ test("W8 状态：完成/取消/失败后经 status 查询都不含页面 HTML�
   } finally {
     await close();
   }
+});
+
+test("W8 CDP profile 校验：无 --enable-automation 时 Browser.getBrowserCommandLine 报错，回退 SystemInfo.getInfo 的 commandLine 并严格比对路径", async () => {
+  const profileDir = "C:\\Temp\\骰幕 profile\\nga-browser-profile";
+  const makeFake = (commandLine) => {
+    const sends = [];
+    return {
+      sends,
+      browser: {
+        newBrowserCDPSession: async () => ({
+          async send(method) {
+            sends.push(method);
+            if (method === "Browser.getBrowserCommandLine") {
+              throw new Error("Command line not returned because --enable-automation not set.");
+            }
+            if (method === "SystemInfo.getInfo") return { commandLine };
+            throw new Error(`不期望的 CDP 方法：${method}`);
+          },
+          async detach() {}
+        })
+      }
+    };
+  };
+  const good = makeFake(`"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --user-data-dir="${profileDir}" --remote-debugging-port=9333 --no-first-run`);
+  assert.equal(await browserUsesProfile(good.browser, profileDir), true);
+  assert.deepEqual(good.sends, ["Browser.getBrowserCommandLine", "SystemInfo.getInfo"]);
+
+  const other = makeFake(`"C:\\Chrome\\chrome.exe" --user-data-dir="${profileDir}-other" --remote-debugging-port=9333`);
+  assert.equal(await browserUsesProfile(other.browser, profileDir), false);
+  assert.deepEqual(other.sends, ["Browser.getBrowserCommandLine", "SystemInfo.getInfo"]);
+
+  const missing = makeFake(`"C:\\Chrome\\chrome.exe" --remote-debugging-port=9333`);
+  assert.equal(await browserUsesProfile(missing.browser, profileDir), false);
 });

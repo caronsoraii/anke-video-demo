@@ -1544,6 +1544,38 @@ ${w7hImgs}
       w8MultiToast.includes("检测到 3 张正文图（1 个不同地址）") &&
       w8ImageRequests.length === 0);
 
+    // 行内 + 独立图：linear.assets 仍含行内占位，但候选项目只把独占行占位变成 image 节点。
+    // 真实多页验收曾出现 linear.assets=116 而项目 image=115 的口径差，这里固定回归。
+    const w8InlineHtml = w8NgaHtml({ title: "W8行内计数标题 NGA玩家社区", posts: [
+      w8NgaPost({ index: 0, uid: 900001, body: `行内文字${w8NgaImg("inline-mix")}继续。<br>${w8NgaImg("standalone-mix")}<br>` })
+    ] });
+    w8SetMock((url) => {
+      const detail = w8Detail(url);
+      if (!detail.authorid && detail.page === "1") return { html: w8InlineHtml, appendRand: true };
+      return { html: w8EmptyHtml(), appendRand: true };
+    });
+    await w8ClearToasts();
+    await w8Submit({ url: "https://bbs.nga.cn/read.php?tid=555&page=1", startPage: 1, endPage: 1 });
+    await w8WaitSuccess();
+    await w8Page.waitForTimeout(150);
+    const w8InlineToast = await w8ToastText();
+    const w8InlineState = await w8Page.evaluate(() => {
+      const stored = JSON.parse(localStorage.getItem("dice-reel-demo-project-v1") || "null");
+      const text = stored?.source?.text || "";
+      return {
+        imageNodeCount: (stored?.nodes || []).filter((node) => node.kind === "image").length,
+        assets: stored?.assets || [],
+        occurrences: (text.match(/\{\{img:\d{3}\}\}/g) || []).length,
+        standaloneLines: text.split("\n").filter((line) => /^\{\{img:(?!000)\d{3}\}\}$/.test(line.trim())).length
+      };
+    });
+    await ok("W8 行内图计数：行内占位留在正文不拆节点，成功摘要与 W7h 检测均按实际 image 节点/资产数（1），不误报 linear.assets=2",
+      w8InlineState.imageNodeCount === 1 && w8InlineState.assets.length === 1 &&
+      w8InlineState.assets[0].id === "002" && w8InlineState.occurrences === 2 && w8InlineState.standaloneLines === 1 &&
+      w8InlineToast.includes("已导入 NGA 链接：1 楼、1 张正文图") &&
+      w8InlineToast.includes("检测到 1 张正文图（1 个不同地址）") &&
+      !w8InlineToast.includes("2 张正文图") && w8ImageRequests.length === 0);
+
     // 普通范围不含 1：先取普通 page1 只确认 UID；确认页正文不进入候选。
     const w8ConfirmOnlyHtml = w8NgaHtml({ title: "W8确认页标题 NGA玩家社区", posts: [
       w8NgaPost({ index: 0, uid: 900001, body: "首页确认正文不该导入。" }),

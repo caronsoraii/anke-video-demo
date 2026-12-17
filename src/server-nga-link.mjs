@@ -203,14 +203,26 @@ function isPortOpen(port, timeoutMs = 600) {
   });
 }
 
-async function browserUsesProfile(browser, profileDir) {
+export async function browserUsesProfile(browser, profileDir) {
   if (typeof browser?.newBrowserCDPSession !== "function") return false;
   let session = null;
   try {
     session = await browser.newBrowserCDPSession();
-    const info = await session.send("Browser.getBrowserCommandLine");
-    const args = Array.isArray(info?.arguments) ? info.arguments : [];
-    const rawArg = args.find((arg) => typeof arg === "string" && arg.startsWith("--user-data-dir="));
+    let rawArg = null;
+    try {
+      const info = await session.send("Browser.getBrowserCommandLine");
+      const args = Array.isArray(info?.arguments) ? info.arguments : [];
+      rawArg = args.find((arg) => typeof arg === "string" && arg.startsWith("--user-data-dir=")) || null;
+    } catch {
+      // 普通可见 Chrome 没带 --enable-automation 时该命令会拒绝返回命令行；
+      // 回退到无需 automation 的 SystemInfo.getInfo().commandLine，仍做同一严格路径比对。
+    }
+    if (!rawArg) {
+      const info = await session.send("SystemInfo.getInfo");
+      const commandLine = typeof info?.commandLine === "string" ? info.commandLine : "";
+      const match = commandLine.match(/(?:^|\s)--user-data-dir=(?:"([^"]+)"|(\S+))/);
+      if (match) rawArg = `--user-data-dir=${match[1] || match[2]}`;
+    }
     if (!rawArg) return false;
     const value = rawArg.slice("--user-data-dir=".length).trim().replace(/^"(.*)"$/, "$1");
     return comparablePath(value) === comparablePath(profileDir);

@@ -1553,7 +1553,10 @@ async function runNgaLinkImport(link, range) {
     if (!loadProject(candidate)) throw new Error("项目打开失败，当前项目未改动。");
 
     run.succeeded = true;
-    const summary = `已导入 NGA 链接：${run.floors.length} 楼、${linear.assets.length} 张正文图（仅楼主）。`;
+    // 行内 {{img:NNN}} 按既有合约留在正文、不生成 image 节点，因此成功提示必须按候选项目的实际图片节点数计；
+    // 不能用 linear.assets.length（它还包含行内占位），否则会和紧随其后的 W7h「检测到 N 张正文图」矛盾。
+    const candidateImageCount = candidate.nodes.filter((node) => node.kind === "image").length;
+    const summary = `已导入 NGA 链接：${run.floors.length} 楼、${candidateImageCount} 张正文图（仅楼主）。`;
     setNgaLinkProgress(`导入成功：${summary}`);
     closeNgaLinkDialog({ cancelRunning: false });
     toast(summary, "success");
