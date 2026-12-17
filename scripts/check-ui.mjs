@@ -18,9 +18,64 @@ const jobsDir = path.join(exportsDir, "jobs");
 const sweep = (dir) => new Set(fs.existsSync(dir) ? fs.readdirSync(dir) : []);
 // 自制 1×1 合法 PNG：只用于自检绑定，不读取 samples/ 的真实样本。
 const SELF_MADE_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP43+AAAARBAcAM0e2RAAAAAElFTkSuQmCC", "base64");
+// W7h：给本地代理注入 fake 上游，只返回自制 PNG/合成截断；本脚本绝不访问真实 NGA。
+const w7hMock = { requests: [], active: 0, maxActive: 0, attempts: new Map(), delayMs: 30 };
+function w7hMockStream(chunks, delayMs, onClose) {
+  let index = 0;
+  let ended = false;
+  let cancelled = false;
+  const finish = () => {
+    if (ended) return;
+    ended = true;
+    onClose();
+  };
+  return new ReadableStream({
+    async pull(controller) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      if (cancelled) return;
+      if (index >= chunks.length) {
+        controller.close();
+        finish();
+        return;
+      }
+      controller.enqueue(chunks[index]);
+      index += 1;
+    },
+    cancel() {
+      cancelled = true;
+      finish();
+    }
+  });
+}
+async function w7hMockFetch(url, init = {}) {
+  const parsed = new URL(url);
+  if (parsed.protocol !== "https:" || parsed.hostname !== "img.nga.cn" || !parsed.pathname.startsWith("/w7h-fixture/")) {
+    throw new Error("W7h mock 只接受 img.nga.cn/w7h-fixture 合成地址");
+  }
+  const headers = {};
+  for (const [key, value] of new Headers(init.headers)) headers[key] = value;
+  w7hMock.requests.push({ url, path: parsed.pathname, headers, method: init.method, redirectMode: init.redirect });
+  w7hMock.active += 1;
+  w7hMock.maxActive = Math.max(w7hMock.maxActive, w7hMock.active);
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    w7hMock.active -= 1;
+  };
+  const attempt = (w7hMock.attempts.get(parsed.pathname) || 0) + 1;
+  w7hMock.attempts.set(parsed.pathname, attempt);
+  // 第一次 retry-cut 只给 12 字节（Content-Length 声明完整长度）：服务端必须按截断失败断开。
+  const cut = parsed.pathname.endsWith("/retry-cut.png") && attempt === 1;
+  const chunks = cut ? [SELF_MADE_PNG.subarray(0, 12)] : [SELF_MADE_PNG.subarray(0, 20), SELF_MADE_PNG.subarray(20)];
+  return new Response(w7hMockStream(chunks, w7hMock.delayMs, release), {
+    status: 200,
+    headers: { "Content-Type": "image/png", "Content-Length": String(SELF_MADE_PNG.length) }
+  });
+}
 const oldExports = sweep(exportsDir);
 const oldJobs = sweep(jobsDir);
-const server = createDemoServer({ root });
+const server = createDemoServer({ root, testOnlyNgaImageFetch: w7hMockFetch, testOnlyNgaImageTimeoutMs: 5000 });
 await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
 const origin = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({ headless: true, executablePath: chrome, args: ["--hide-scrollbars"] });
@@ -647,6 +702,430 @@ try {
       !ngaUnconfirmedSource.includes("读者楼回复不应进正文") &&
       ngaUnconfirmedStored.source?.text === ngaUnconfirmedSource &&
       ngaUnconfirmedTitle === "合成未确认站点");
+
+  }
+  if (!withExport) {
+    // ================= W7h：正文图片代理 UI（fake 上游只返回自制 PNG/截断；零真实 NGA 请求） =================
+    const w7hContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const w7hPage = await w7hContext.newPage();
+    const w7hExpectedNetworkErrors = [];
+    w7hPage.on("dialog", async (dialog) => { await dialog.accept(); });
+    w7hPage.on("pageerror", (error) => errors.push(error.message));
+    w7hPage.on("console", (message) => {
+      if (message.type() !== "error") return;
+      const url = message.location().url || "";
+      // 故意制造一次 Content-Length 不匹配的截断流，Chrome 会为这次网络资源失败打一条
+      // ERR_CONTENT_LENGTH_MISMATCH 控制台错误；它是 W7h 的预期观测，单独计数，不是脚本错误。
+      if (message.text().includes("net::ERR_CONTENT_LENGTH_MISMATCH") && url.includes("/api/nga-image?url=") && url.includes("retry-cut.png")) {
+        w7hExpectedNetworkErrors.push(message.text());
+        return;
+      }
+      errors.push(message.text());
+    });
+    const w7hPageProxyRequests = [];
+    w7hPage.on("request", (request) => { if (request.url().includes("/api/nga-image")) w7hPageProxyRequests.push(request.url()); });
+    const readW7hState = () => w7hPage.evaluate(() => {
+      const rows = [...document.querySelectorAll("#imageBindList .image-bind-row")].map((row) => {
+        const select = row.querySelector('[data-action="select-image"]');
+        const img = row.querySelector("img.image-bind-thumb");
+        return {
+          assetId: select?.getAttribute("data-asset-id") || "",
+          text: row.innerText || "",
+          html: row.outerHTML,
+          thumbSrc: img?.getAttribute("src") || null
+        };
+      });
+      const button = document.querySelector("#ngaImageFetchButton");
+      const cancel = document.querySelector("#ngaImageCancelButton");
+      return {
+        rows,
+        status: document.querySelector("#ngaImageFetchStatus")?.textContent || "",
+        count: document.querySelector("#imageBindCount")?.textContent || "",
+        buttonText: button?.textContent?.trim() || "",
+        buttonHidden: button?.hidden ?? true,
+        buttonDisabled: button?.disabled ?? true,
+        cancelHidden: cancel?.hidden ?? true,
+        cancelDisabled: cancel?.disabled ?? true,
+        inPanel: !!document.querySelector("#imageBindPanel #ngaImageFetchButton"),
+        statusLive: document.querySelector("#ngaImageFetchStatus")?.getAttribute("aria-live") || "",
+        panelHidden: document.querySelector("#imageBindPanel")?.hidden ?? true,
+        history: Array.isArray(window.__w7hStatusHistory) ? [...window.__w7hStatusHistory] : null,
+        puts: Array.isArray(window.__w7hPuts) ? [...window.__w7hPuts] : null,
+        urlEvents: window.__w7hUrlEvents
+          ? { created: window.__w7hUrlEvents.created.map((event) => ({ ...event })), revoked: [...window.__w7hUrlEvents.revoked] }
+          : null,
+        skipPuts: Array.isArray(window.__w7hSkipPuts) ? [...window.__w7hSkipPuts] : null,
+        skipRevokes: Array.isArray(window.__w7hSkipRevokes) ? [...window.__w7hSkipRevokes] : null
+      };
+    });
+    const readW7hDigests = () => w7hPage.evaluate(async () => {
+      const records = await new Promise((resolve, reject) => {
+        const request = indexedDB.open("dice-reel-image-bindings", 1);
+        request.onerror = () => reject(request.error);
+        request.onupgradeneeded = () => {
+          const db = request.result;
+          if (!db.objectStoreNames.contains("bindings")) db.createObjectStore("bindings", { keyPath: "key" });
+        };
+        request.onsuccess = () => {
+          const db = request.result;
+          if (!db.objectStoreNames.contains("bindings")) { db.close(); resolve([]); return; }
+          const tx = db.transaction("bindings", "readonly");
+          const all = tx.objectStore("bindings").getAll();
+          all.onerror = () => { db.close(); reject(all.error); };
+          all.onsuccess = () => { db.close(); resolve(all.result || []); };
+        };
+      });
+      const hex = (buffer) => [...new Uint8Array(buffer)].map((value) => value.toString(16).padStart(2, "0")).join("");
+      const out = [];
+      for (const record of records) {
+        const bytes = await record.file.arrayBuffer();
+        out.push({
+          key: record.key,
+          name: record.name,
+          type: record.type,
+          size: record.size,
+          savedAt: record.savedAt,
+          fileName: record.file.name,
+          fileType: record.file.type,
+          fileSize: record.file.size,
+          sha256: hex(await crypto.subtle.digest("SHA-256", bytes))
+        });
+      }
+      return out.sort((a, b) => a.key.localeCompare(b.key));
+    });
+    const waitForW7hDigests = async (predicate, label, timeout = 8000) => {
+      const deadline = Date.now() + timeout;
+      let records = [];
+      while (Date.now() < deadline) {
+        records = await readW7hDigests();
+        if (predicate(records)) return records;
+        await w7hPage.waitForTimeout(60);
+      }
+      throw new Error(`等待 W7h 本地图片缓存超时：${label}（当前 ${records.length} 条：${records.map((record) => `${record.key}/${record.name}`).join("、")}）`);
+    };
+    const waitW7hRow = (assetId, mode, namePart = "") => w7hPage.waitForFunction(({ id, mode: want, part }) => {
+      const row = [...document.querySelectorAll("#imageBindList .image-bind-row")]
+        .find((node) => node.querySelector('[data-action="select-image"]')?.getAttribute("data-asset-id") === id);
+      if (!row) return false;
+      const text = row.innerText || "";
+      if (want === "bound") return text.includes("已绑定") && !text.includes("无法显示") && text.includes(part) && !!row.querySelector("img.image-bind-thumb");
+      if (want === "broken") return text.includes("无法显示") && row.classList.contains("is-broken") && text.includes(part);
+      if (want === "unbound") return text.includes("未绑定") && !row.querySelector("img.image-bind-thumb");
+      return false;
+    }, { id: assetId, mode, part: namePart }, { timeout: 6000 });
+    const bindW7hFile = async (assetId, name, buffer) => {
+      const [chooser] = await Promise.all([
+        w7hPage.waitForEvent("filechooser"),
+        w7hPage.locator(`#imageBindList [data-action="bind-image"][data-asset-id="${assetId}"]`).click()
+      ]);
+      await chooser.setFiles({ name, mimeType: "image/png", buffer });
+    };
+    try {
+      await w7hPage.goto(origin + "/", { waitUntil: "networkidle" });
+      await w7hPage.waitForTimeout(400);
+      const w7hMockStart = w7hMock.requests.length;
+      const w7hProxyStart = w7hPageProxyRequests.length;
+      const W7H_ROOT = "https://img.nga.cn/w7h-fixture";
+      const w7hUrls = {
+        bound: `${W7H_ROOT}/bound-keep.png`,
+        shared: `${W7H_ROOT}/shared-bound.png`,
+        broken: `${W7H_ROOT}/broken-redo.png`,
+        retry: `${W7H_ROOT}/retry-cut.png`,
+        dupe: `${W7H_ROOT}/dupe-unbound.png`
+      };
+      // 8 个正文图节点 / 5 个唯一 URL：001 有效已有；002 有效已有且与 003 同 URL；004 broken；005/006 同 URL 首次截断；007/008 同 URL 未绑定。
+      const w7hSrcs = [w7hUrls.bound, w7hUrls.shared, w7hUrls.shared, w7hUrls.broken, w7hUrls.retry, w7hUrls.retry, w7hUrls.dupe, w7hUrls.dupe];
+      const w7hImgs = w7hSrcs.map((src, index) => `<br><img src="about:blank" data-srclazy="${src}" data-nw="${index % 2 ? 200 : 320}" data-nh="${index % 2 ? 320 : 200}" alt="合成正文图${index + 1}"><br>`).join("\n");
+      const w7hHtml = `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>W7h 合成正文图 NGA玩家社区</title></head><body>
+<div class="postbox">
+  <a href="#0">#0</a>
+  <a class="author" href="https://bbs.nga.cn/nuke.php?func=ucp&amp;uid=900001">UID:900001</a>
+  <div class="postcontent ubbcode" id="postcontentandsubject0">W7h 合成夹具正文，只用于图片绑定自检。
+${w7hImgs}
+  </div>
+</div>
+</body></html>`;
+      await w7hPage.locator("#fileInput").setInputFiles({
+        name: "W7h 合成 NGA 保存页.html",
+        mimeType: "text/html",
+        buffer: Buffer.from(w7hHtml, "utf8")
+      });
+      await w7hPage.waitForFunction(() => (document.querySelector("#toastStack")?.textContent || "").includes("检测到 8 张正文图（5 个不同地址）"), undefined, { timeout: 5000 });
+      await w7hPage.waitForTimeout(380);
+      const w7hToast = await w7hPage.locator("#toastStack").innerText();
+      const w7hImported = await readW7hState();
+      const w7hImportStored = JSON.parse(await w7hPage.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1")));
+      await ok("W7h 导入合成 NGA 保存页仅追加「检测到 8 张正文图（5 个不同地址）」提示且未点按钮不请求代理；按钮/状态口就位",
+        w7hToast.includes("检测到 8 张正文图（5 个不同地址）") &&
+        w7hToast.includes("识别为 NGA 保存页") &&
+        w7hMock.requests.length === w7hMockStart &&
+        w7hPageProxyRequests.length === w7hProxyStart &&
+        w7hImportStored.assets?.length === 8 && new Set(w7hImportStored.assets.map((asset) => asset.src)).size === 5 &&
+        w7hImported.rows.length === 8 && w7hImported.inPanel &&
+        w7hImported.buttonText === "拉取正文图片" && w7hImported.buttonHidden === false && w7hImported.buttonDisabled === false &&
+        w7hImported.cancelHidden === true && w7hImported.statusLive === "polite");
+
+      // 已有有效绑定 001（独占 URL）与 002（与 003 同 URL），以及 broken 004（合成坏字节走既有 decode→broken）。
+      await bindW7hFile("001", "已有保留.png", SELF_MADE_PNG);
+      await waitW7hRow("001", "bound", "已有保留.png");
+      await waitForW7hDigests((records) => records.some((record) => record.key === "bound-keep" && record.name === "已有保留.png"), "001 已有保留.png 落库");
+      await bindW7hFile("002", "共享已有.png", SELF_MADE_PNG);
+      await waitW7hRow("002", "bound", "共享已有.png");
+      await waitForW7hDigests((records) => records.some((record) => record.key === "shared-bound" && record.name === "共享已有.png"), "002 共享已有.png 落库");
+      await bindW7hFile("004", "损坏旧图.png", Buffer.from("这不是有效图片的合成字节", "utf8"));
+      await waitW7hRow("004", "broken", "损坏旧图.png");
+      const w7hRecordsBefore = await waitForW7hDigests((records) => records.length === 2, "首轮拉取前仅有两条有效旧记录");
+      await w7hPage.evaluate(() => {
+        window.__w7hPuts = [];
+        window.__w7hOriginalPut = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function (record, ...rest) {
+          try { window.__w7hPuts.push(record && record.key); } catch {
+            // 自检记录键名失败不应改变真实 put 的行为。
+          }
+          return window.__w7hOriginalPut.call(this, record, ...rest);
+        };
+        window.__w7hUrlEvents = { created: [], revoked: [] };
+        const objectIds = new WeakMap();
+        let nextObjectId = 1;
+        window.__w7hOriginalCreateObjectURL = URL.createObjectURL;
+        window.__w7hOriginalRevokeObjectURL = URL.revokeObjectURL;
+        URL.createObjectURL = function (object) {
+          const url = window.__w7hOriginalCreateObjectURL.call(URL, object);
+          let objectId = objectIds.get(object);
+          if (!objectId) {
+            objectId = nextObjectId;
+            nextObjectId += 1;
+            objectIds.set(object, objectId);
+          }
+          window.__w7hUrlEvents.created.push({ url, objectId, isFile: object instanceof File, name: object?.name || "", type: object?.type || "", size: object?.size ?? null });
+          return url;
+        };
+        URL.revokeObjectURL = function (url) {
+          window.__w7hUrlEvents.revoked.push(url);
+          return window.__w7hOriginalRevokeObjectURL.call(URL, url);
+        };
+        const status = document.querySelector("#ngaImageFetchStatus");
+        window.__w7hStatusHistory = [status?.textContent || ""];
+        const observer = new MutationObserver(() => {
+          const text = status?.textContent || "";
+          if (window.__w7hStatusHistory[window.__w7hStatusHistory.length - 1] !== text) window.__w7hStatusHistory.push(text);
+        });
+        observer.observe(status, { childList: true, subtree: true, characterData: true });
+        window.__w7hStatusObserver = observer;
+      });
+      const w7hBefore = await readW7hState();
+      const w7hStoredBefore = await w7hPage.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1"));
+      await w7hPage.locator("#ngaImageFetchButton").click();
+      await w7hPage.waitForFunction(() => (document.querySelector("#ngaImageFetchStatus")?.textContent || "").startsWith("已完成："), undefined, { timeout: 15000 });
+      const w7hRecordsFirst = await waitForW7hDigests((records) => {
+        const keys = records.map((record) => record.key);
+        return records.length === 4 && ["bound-keep", "broken-redo", "dupe-unbound", "shared-bound"].every((key) => keys.includes(key)) && !keys.includes("retry-cut");
+      }, "首轮：4 个成功 key 落库、retry-cut 未写");
+      await w7hPage.waitForTimeout(180);
+      const w7hFirst = await readW7hState();
+      const w7hRecordsSettled = await readW7hDigests();
+      const w7hFirstRow = (id) => w7hFirst.rows.find((row) => row.assetId === id);
+      const w7hBeforeRow = (id) => w7hBefore.rows.find((row) => row.assetId === id);
+      const w7hFirstRecord = (key) => w7hRecordsSettled.find((record) => record.key === key);
+      const w7hFirstRequests = w7hMock.requests.slice(w7hMockStart);
+      const w7hFirstPaths = w7hFirstRequests.map((request) => request.path.split("/").pop()).sort();
+      await ok("W7h 点击后按完整 URL 去重只请求 4 个可拉 URL、已有 bound-keep 不请求；浏览器代理请求 4 次、上游并发≤2、出站仅 UA+Accept",
+        JSON.stringify(w7hFirstPaths) === JSON.stringify(["broken-redo.png", "dupe-unbound.png", "retry-cut.png", "shared-bound.png"]) &&
+        new Set(w7hFirstRequests.map((request) => request.url)).size === 4 &&
+        w7hPageProxyRequests.length - w7hProxyStart === 4 &&
+        w7hBefore.count === "已绑定 2 / 8" &&
+        w7hMock.maxActive <= 2 && w7hMock.active === 0 &&
+        w7hFirstRequests.every((request) => request.method === "GET" && request.redirectMode === "manual" &&
+          Object.keys(request.headers).sort().join(",") === "accept,user-agent" &&
+          request.headers["user-agent"].includes("Chrome/") && request.headers.accept === "image/*" &&
+          !request.headers.cookie && !request.headers.authorization));
+
+      const w7hRecord001 = w7hRecordsBefore.find((record) => record.key === "bound-keep");
+      const w7hRecord002 = w7hRecordsBefore.find((record) => record.key === "shared-bound");
+      const w7hOldUrl001 = w7hBeforeRow("001").thumbSrc;
+      const w7hOldUrl002 = w7hBeforeRow("002").thumbSrc;
+      await ok("W7h 默认跳过 2 张已有有效绑定：001/002 binding 行、objectURL、IDB record（含 sha256/savedAt）逐字不变，无 revoke/put，汇总含「跳过 2 张已有绑定」",
+        w7hFirst.status.includes("跳过 2 张已有绑定") &&
+        w7hFirstRow("001").html === w7hBeforeRow("001").html && w7hFirstRow("002").html === w7hBeforeRow("002").html &&
+        !!w7hOldUrl001 && w7hFirstRow("001").thumbSrc === w7hOldUrl001 &&
+        !!w7hOldUrl002 && w7hFirstRow("002").thumbSrc === w7hOldUrl002 &&
+        !w7hFirst.urlEvents.revoked.includes(w7hOldUrl001) && !w7hFirst.urlEvents.revoked.includes(w7hOldUrl002) &&
+        !w7hFirst.urlEvents.created.some((event) => event.name === "已有保留.png" || event.name === "共享已有.png") &&
+        JSON.stringify(w7hFirstRecord("bound-keep")) === JSON.stringify(w7hRecord001) &&
+        JSON.stringify(w7hFirstRecord("shared-bound")) === JSON.stringify(w7hRecord002) &&
+        !w7hFirst.puts.includes("bound-keep") && !w7hFirst.puts.includes("shared-bound"));
+
+      const w7hCreated003 = w7hFirst.urlEvents.created.find((event) => event.url === w7hFirstRow("003")?.thumbSrc);
+      await ok("W7h 混合同 key 组仍只请求一次：003 当次会话绑定新 File 并 decode（shared-bound.png、未写入缓存），旧缓存 record 仍为共享已有.png 且无 put 覆盖",
+        w7hFirstRow("003").text.includes("已绑定") && w7hFirstRow("003").text.includes("shared-bound.png") &&
+        w7hFirstRow("003").text.includes("本次选择") && w7hFirstRow("003").text.includes("未写入缓存") &&
+        w7hFirstRow("003").thumbSrc !== w7hOldUrl002 &&
+        !!w7hCreated003 && w7hCreated003.isFile && w7hCreated003.name === "shared-bound.png" &&
+        w7hFirstRecord("shared-bound").name === "共享已有.png" &&
+        w7hFirstRequests.filter((request) => request.path.endsWith("/shared-bound.png")).length === 1);
+
+      const w7hHistory = w7hFirst.history || [];
+      await ok("W7h 截断必须判失败：005/006 未建 binding/无 objectURL/无 IDB/无 put，状态含「已绑定 6/8 张」「1 个地址拉取失败，影响 2 张图」与可读原因；进度历史分母始终节点数 8",
+        w7hFirstRow("005").text.includes("未绑定") && !w7hFirstRow("005").thumbSrc &&
+        w7hFirstRow("006").text.includes("未绑定") && !w7hFirstRow("006").thumbSrc &&
+        !w7hFirstRecord("retry-cut") && !w7hFirst.puts.includes("retry-cut") &&
+        !w7hFirst.urlEvents.created.some((event) => event.name === "retry-cut.png") &&
+        w7hFirst.status.includes("已绑定 6/8 张") &&
+        w7hFirst.status.includes("1 个地址拉取失败，影响 2 张图") &&
+        w7hFirst.status.includes("失败 1：retry-cut.png（影响 2 张）：") && w7hFirst.status.includes("中断") &&
+        w7hFirst.count === "已绑定 6 / 8" &&
+        w7hExpectedNetworkErrors.length === 1 &&
+        w7hHistory.some((text) => text.includes("正在拉取正文图片") && text.includes("已请求")) &&
+        w7hHistory.some((text) => /已绑定 [0-5]\/8 张/.test(text)) &&
+        w7hHistory.filter((text) => text.includes("已绑定")).every((text) => /已绑定 \d+\/8 张/.test(text)) &&
+        w7hRecordsSettled.length === 4 && !w7hFirst.puts.includes("bound-keep"));
+
+      await ok("W7h broken 004 被重新拉取并恢复有效绑定/写入新缓存；重复 URL 的 007/008 都绑定且是同一个 File 对象（同一 createObjectURL objectId）",
+        w7hFirstRow("004").text.includes("已绑定") && w7hFirstRow("004").text.includes("broken-redo.png") && !w7hFirstRow("004").text.includes("无法显示") &&
+        w7hFirstRecord("broken-redo")?.name === "broken-redo.png" &&
+        w7hFirstRow("007").text.includes("已绑定") && w7hFirstRow("008").text.includes("已绑定") &&
+        w7hFirstRow("007").text.includes("dupe-unbound.png") && w7hFirstRow("008").text.includes("dupe-unbound.png") &&
+        (() => {
+          const created = w7hFirst.urlEvents.created;
+          const a = created.find((event) => event.url === w7hFirstRow("007").thumbSrc);
+          const b = created.find((event) => event.url === w7hFirstRow("008").thumbSrc);
+          return !!a && !!b && a.objectId === b.objectId && a.isFile && a.name === "dupe-unbound.png" && a.type === "image/png" && a.size === SELF_MADE_PNG.length;
+        })());
+
+      const w7hRecordCountBeforeRetry = w7hRecordsSettled.length;
+      const w7hPutsBeforeRetry = w7hFirst.puts.length;
+      const w7hAttemptsBeforeRetry = w7hMock.attempts.get("/w7h-fixture/retry-cut.png");
+      const w7hRequestsBeforeRetry = w7hMock.requests.length;
+      const w7hProxyBeforeRetry = w7hPageProxyRequests.length;
+      await w7hPage.locator("#ngaImageFetchButton").click();
+      await w7hPage.waitForFunction(() => (document.querySelector("#ngaImageFetchStatus")?.textContent || "").includes("已完成：已绑定 8/8 张"), undefined, { timeout: 15000 });
+      await waitForW7hDigests((records) => records.length === 5 && records.some((record) => record.key === "retry-cut" && record.name === "retry-cut.png"), "重试成功后 retry-cut 落库");
+      await w7hPage.waitForTimeout(180);
+      const w7hRetry = await readW7hState();
+      const w7hRecordsAfterRetry = await readW7hDigests();
+      const w7hRetryRequests = w7hMock.requests.slice(w7hRequestsBeforeRetry);
+      const w7hPutsAfterRetry = w7hRetry.puts.slice(w7hPutsBeforeRetry);
+      const w7hStoredAfterRetry = await w7hPage.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1"));
+      await ok("W7h 再点只重试失败 URL：只新增 1 次 retry-cut 请求、成功绑定 005/006（同 File）并落库；最终「已绑定 8/8 张」「跳过 6 张已有绑定」，不再报失败，项目 JSON/localStorage 未改",
+        w7hRetryRequests.length === 1 && w7hRetryRequests[0].path.endsWith("/retry-cut.png") &&
+        w7hPageProxyRequests.length - w7hProxyBeforeRetry === 1 &&
+        w7hMock.attempts.get("/w7h-fixture/retry-cut.png") === w7hAttemptsBeforeRetry + 1 &&
+        w7hRetry.status.includes("已完成：已绑定 8/8 张") &&
+        w7hRetry.status.includes("跳过 6 张已有绑定") && !w7hRetry.status.includes("个地址拉取失败") &&
+        w7hRetry.count === "已绑定 8 / 8" &&
+        w7hRetry.rows.every((row) => row.text.includes("已绑定") && !row.text.includes("无法显示") && !row.text.includes("未绑定")) &&
+        w7hRetry.rows.find((row) => row.assetId === "005").text.includes("retry-cut.png") &&
+        w7hRetry.rows.find((row) => row.assetId === "006").text.includes("retry-cut.png") &&
+        (() => {
+          const created = w7hRetry.urlEvents.created;
+          const a = created.find((event) => event.url === w7hRetry.rows.find((row) => row.assetId === "005").thumbSrc);
+          const b = created.find((event) => event.url === w7hRetry.rows.find((row) => row.assetId === "006").thumbSrc);
+          return !!a && !!b && a.objectId === b.objectId && a.name === "retry-cut.png" && a.type === "image/png";
+        })() &&
+        w7hRecordsAfterRetry.length === w7hRecordCountBeforeRetry + 1 &&
+        w7hPutsAfterRetry.length > 0 && w7hPutsAfterRetry.every((key) => key === "retry-cut") &&
+        w7hRetry.puts.filter((key) => key === "shared-bound").length === 0 &&
+        w7hStoredAfterRetry === w7hStoredBefore &&
+        w7hRecordsAfterRetry.find((record) => record.key === "shared-bound")?.name === "共享已有.png" &&
+        w7hRecordsAfterRetry.find((record) => record.key === "shared-bound")?.savedAt === w7hRecord002.savedAt);
+
+      await w7hPage.reload({ waitUntil: "networkidle" });
+      await w7hPage.waitForFunction(() => (document.querySelector("#imageBindCount")?.textContent || "") === "已绑定 8 / 8", undefined, { timeout: 8000 });
+      await w7hPage.waitForTimeout(250);
+      const w7hAfterReload = await readW7hState();
+      const w7hRecordsAfterReload = await readW7hDigests();
+      const w7hStoredAfterReload = await w7hPage.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1"));
+      const w7hReloadRow = (id) => w7hAfterReload.rows.find((row) => row.assetId === id);
+      await ok("W7h 刷新后 8/8 全部由 IndexedDB 恢复（无 broken、来自上次缓存），混合同 key 的 003 回到旧记录「共享已有.png」，5 条记录逐字不变；状态提示全部已有无需拉取",
+        w7hAfterReload.rows.length === 8 &&
+        w7hAfterReload.rows.every((row) => row.text.includes("已绑定") && row.text.includes("来自上次缓存") && !row.text.includes("无法显示")) &&
+        w7hAfterReload.count === "已绑定 8 / 8" &&
+        w7hReloadRow("002").text.includes("共享已有.png") && w7hReloadRow("003").text.includes("共享已有.png") &&
+        !w7hReloadRow("003").text.includes("shared-bound.png") &&
+        w7hReloadRow("004").text.includes("broken-redo.png") && w7hReloadRow("005").text.includes("retry-cut.png") &&
+        w7hReloadRow("007").text.includes("dupe-unbound.png") && w7hReloadRow("008").text.includes("dupe-unbound.png") &&
+        JSON.stringify(w7hRecordsAfterReload) === JSON.stringify(w7hRecordsAfterRetry) &&
+        w7hAfterReload.status.includes("全部已有本地图片，无需拉取") && w7hAfterReload.status.includes("跳过 8 张已有绑定") &&
+        w7hStoredAfterReload === w7hStoredBefore);
+
+      await w7hPage.evaluate(() => {
+        window.__w7hSkipPuts = [];
+        window.__w7hSkipOriginalPut = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function (record, ...rest) {
+          window.__w7hSkipPuts.push(record && record.key);
+          return window.__w7hSkipOriginalPut.call(this, record, ...rest);
+        };
+        window.__w7hSkipRevokes = [];
+        window.__w7hSkipOriginalRevoke = URL.revokeObjectURL;
+        URL.revokeObjectURL = function (url) {
+          window.__w7hSkipRevokes.push(url);
+          return window.__w7hSkipOriginalRevoke.call(URL, url);
+        };
+      });
+      const w7hBeforeSkip = await readW7hState();
+      const w7hSkipRequestCount = w7hMock.requests.length;
+      const w7hSkipProxyCount = w7hPageProxyRequests.length;
+      await w7hPage.locator("#ngaImageFetchButton").click();
+      await w7hPage.waitForFunction(() => {
+        const text = document.querySelector("#ngaImageFetchStatus")?.textContent || "";
+        return text.includes("已绑定 8/8 张") && text.includes("跳过 8 张已有绑定");
+      }, undefined, { timeout: 5000 });
+      await w7hPage.waitForTimeout(150);
+      const w7hAfterSkip = await readW7hState();
+      await ok("W7h S=N 全部跳过：点击只显示「已绑定 8/8 张」「跳过 8 张已有绑定」「全部已有本地图片，无需拉取」，不发请求、不 put/revoke，行与 IDB 逐字不变，按钮恢复可用",
+        w7hMock.requests.length === w7hSkipRequestCount && w7hPageProxyRequests.length === w7hSkipProxyCount &&
+        w7hAfterSkip.skipPuts.length === 0 && w7hAfterSkip.skipRevokes.length === 0 &&
+        w7hAfterSkip.rows.length === 8 && w7hAfterSkip.rows.every((row, index) => row.html === w7hBeforeSkip.rows[index].html) &&
+        JSON.stringify(await readW7hDigests()) === JSON.stringify(w7hRecordsAfterReload) &&
+        w7hAfterSkip.status.includes("已绑定 8/8 张") && w7hAfterSkip.status.includes("跳过 8 张已有绑定") && w7hAfterSkip.status.includes("全部已有本地图片，无需拉取") &&
+        w7hAfterSkip.buttonDisabled === false && w7hAfterSkip.cancelHidden === true && w7hAfterSkip.count === "已绑定 8 / 8");
+
+      // 取消：解除 008 后把 mock 延迟调长，点拉取→busy/取消按钮出现→点取消→恢复并汇总已成功/未完成。
+      await w7hPage.locator('#imageBindList [data-action="unbind-image"][data-asset-id="008"]').click();
+      await w7hPage.waitForFunction(() => (document.querySelector("#imageBindCount")?.textContent || "") === "已绑定 7 / 8", undefined, { timeout: 5000 });
+      w7hMock.delayMs = 400;
+      const w7hCancelRequestCount = w7hMock.requests.length;
+      await w7hPage.locator("#ngaImageFetchButton").click();
+      await w7hPage.waitForFunction(() => document.querySelector("#ngaImageFetchButton")?.disabled === true && document.querySelector("#ngaImageCancelButton")?.hidden === false, undefined, { timeout: 2000 });
+      const w7hBusy = await readW7hState();
+      await w7hPage.locator("#ngaImageCancelButton").click();
+      await w7hPage.waitForFunction(() => (document.querySelector("#ngaImageFetchStatus")?.textContent || "").includes("已取消："), undefined, { timeout: 5000 });
+      await w7hPage.waitForTimeout(100);
+      const w7hAfterCancel = await readW7hState();
+      await ok("W7h 拉取期间显示 busy/取消按钮；点取消后恢复按钮并汇总「已取消：已绑定 7/8 张」「已成功 0 个地址，未完成 1 个地址」，未完成 URL 不建 binding/不写 IDB",
+        w7hBusy.buttonDisabled === true && w7hBusy.cancelHidden === false &&
+        w7hBusy.status.includes("正在拉取正文图片：已绑定 7/8 张") &&
+        w7hAfterCancel.buttonDisabled === false && w7hAfterCancel.cancelHidden === true &&
+        w7hAfterCancel.status.includes("已取消：已绑定 7/8 张") && w7hAfterCancel.status.includes("跳过 7 张已有绑定") &&
+        w7hAfterCancel.status.includes("已成功 0 个地址，未完成 1 个地址") && !w7hAfterCancel.status.includes("个地址拉取失败") &&
+        w7hAfterCancel.rows.find((row) => row.assetId === "008").text.includes("未绑定") &&
+        w7hAfterCancel.skipPuts.length === 0 && w7hMock.active === 0 &&
+        w7hMock.requests.length === w7hCancelRequestCount + 1 && w7hMock.requests.at(-1).path.endsWith("/dupe-unbound.png") &&
+        w7hMock.attempts.get("/w7h-fixture/dupe-unbound.png") === 2);
+      w7hMock.delayMs = 30;
+
+      // 孤儿 asset：只留 NGA assets、没有 image 节点时按钮必须隐藏（不能仅凭 assets 误显示）。
+      const w7hOrphanProject = JSON.parse(w7hStoredBefore);
+      w7hOrphanProject.title = "W7h 孤儿素材按钮自检";
+      w7hOrphanProject.nodes = w7hOrphanProject.nodes.filter((node) => node.kind !== "image");
+      const w7hOrphanRequests = w7hMock.requests.length;
+      await w7hPage.locator("#projectInput").setInputFiles({
+        name: "W7h 孤儿素材自检.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(JSON.stringify(w7hOrphanProject), "utf8")
+      });
+      await w7hPage.waitForFunction(() => (document.querySelector("#headerTitle")?.textContent || "").trim() === "W7h 孤儿素材按钮自检", undefined, { timeout: 5000 });
+      await w7hPage.waitForTimeout(250);
+      const w7hOrphan = await readW7hState();
+      await ok("W7h 仅孤儿 assets（有 img.nga.cn URL、无 image 节点）不显示拉取按钮；面板隐藏且不联网",
+        w7hOrphan.panelHidden === true && w7hOrphan.buttonHidden === true && w7hOrphan.buttonDisabled === true &&
+        w7hOrphan.rows.length === 0 && w7hOrphan.count === "已绑定 0 / 0" &&
+        w7hMock.requests.length === w7hOrphanRequests);
+    } finally {
+      w7hMock.delayMs = 30;
+      await w7hContext.close().catch(() => {});
+    }
   }
   if (!withExport) {
     const [download] = await Promise.all([page.waitForEvent("download"), page.click("#saveButton")]);

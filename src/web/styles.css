@@ -210,6 +210,12 @@ button:disabled { cursor: not-allowed; }
 .image-bind-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
 .image-bind-tools .button-small { height: 28px; padding: 0 8px; font-size: 11px; flex-shrink: 0; }
 .image-bind-cache-note { color: #7e98a8; font-size: 10px; line-height: 1.5; }
+.nga-image-fetch-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.nga-image-fetch-bar .button-small { height: 28px; padding: 0 9px; font-size: 11px; flex-shrink: 0; }
+.nga-image-fetch-bar .button-small:disabled { opacity: 0.45; }
+.nga-image-fetch-note { color: #7e98a8; font-size: 10px; line-height: 1.55; }
+.nga-image-fetch-status { margin-top: 6px; color: #bdcbd2; font-size: 11px; line-height: 1.65; white-space: pre-line; overflow-wrap: anywhere; }
+.nga-image-fetch-status:empty { display: none; }
 .image-bind-row { display: flex; align-items: center; gap: 6px; padding: 6px; border: 1px solid rgba(221, 233, 232, 0.085); border-radius: 10px; background: rgba(255, 255, 255, 0.022); }
 .image-bind-row.is-active { border-color: rgba(255, 128, 111, 0.5); background: rgba(255, 113, 95, 0.075); box-shadow: inset 3px 0 0 #ff8070; }
 .image-bind-row.is-broken { border-color: rgba(255, 131, 114, 0.4); background: rgba(255, 112, 95, 0.06); }

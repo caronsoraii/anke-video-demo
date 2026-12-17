@@ -106,6 +106,12 @@
             <button class="button-small" id="imageFolderButton" type="button">选择图片文件夹</button>
           </div>
           <p class="image-bind-hint">按图片 ID 自动匹配本地文件名；有歧义或没匹配到时，可在条目上手动选图。选过的图片副本会按 src 标识缓存在本机 IndexedDB（只是上次选择的副本，可能过期；不写入项目文件或 localStorage），刷新或重新拆解后可自动恢复，也可在下方“清除本地图片缓存”清除。</p>
+          <div class="nga-image-fetch-bar">
+            <button class="button-small" id="ngaImageFetchButton" type="button" title="只在点击后从 img.nga.cn 拉取正文图片；不携带登录态，不覆盖已有本地绑定" hidden>拉取正文图片</button>
+            <button class="button-small" id="ngaImageCancelButton" type="button" hidden>取消拉取</button>
+            <span class="nga-image-fetch-note">仅拉取 NGA 正文图，不登录、不构造验证参数；已有本地图片会保留。</span>
+          </div>
+          <div class="nga-image-fetch-status" id="ngaImageFetchStatus" role="status" aria-live="polite"></div>
           <input id="imageFolderInput" type="file" webkitdirectory multiple accept="image/*" hidden />
           <input id="imageManualInput" type="file" accept="image/*" hidden />
           <div class="image-bind-list" id="imageBindList"></div>

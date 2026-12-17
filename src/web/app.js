@@ -24,6 +24,9 @@ const IMAGE_CACHE_DB_VERSION = 1;
 const IMAGE_CACHE_STORE = "bindings";
 const IMAGE_CACHE_MAX_FILE_BYTES = 20 * 1024 * 1024;
 const IMAGE_CACHE_MAX_PROJECT_BYTES = 300 * 1024 * 1024;
+const NGA_IMAGE_HOST = "img.nga.cn";
+const NGA_IMAGE_FETCH_CONCURRENCY = 2;
+const NGA_IMAGE_NAME_MAX_LENGTH = 60;
 // W7e 导出：CRC 分块读文件，块大小 1 MiB；一次只保留一个块的 ArrayBuffer。
 const BUNDLE_CRC_CHUNK_BYTES = 1024 * 1024;
 const $ = (selector) => document.querySelector(selector);
@@ -67,6 +70,10 @@ const state = {
   imageElements: new Map(),
   imageCache: new Map(),
   bindingTargetId: null,
+  ngaImageFetchBusy: false,
+  ngaImageFetchStatus: "",
+  ngaImageFetchStatusProject: null,
+  ngaImageFetchSummaryShown: false,
   saveFailedNotified: false
 };
 
@@ -272,6 +279,12 @@ function loadProject(project, { preserveHistory = false, deferImageDecode = fals
     return false;
   }
 
+  // W7h：切换项目时取消尚未完成的正文图片拉取，旧任务不能把绑定或进度写进新项目。
+  if (activeNgaImageFetchRun) cancelNgaImageFetch();
+  state.ngaImageFetchStatus = "";
+  state.ngaImageFetchStatusProject = null;
+  state.ngaImageFetchSummaryShown = false;
+
   const previous = {
     project: state.project,
     timeline: state.timeline,
@@ -395,6 +408,7 @@ let imageCacheDbPromise = null;
 let imageCacheInitPromise = Promise.resolve();
 let imageCacheAvailable = false;
 let imageCacheQueue = Promise.resolve();
+let activeNgaImageFetchRun = null;
 
 function describeImageCacheError(error) {
   const name = error?.name || "";
@@ -601,7 +615,8 @@ function bindImageFile(id, file, deferredRevokes = null) {
     binding.cacheNote = "not-persisted";
     toast("这张图片没有可用的 src 标识，未写入缓存；当前页面仍会保留这次选择，刷新或重新拆解后需重新选择。", "warn");
   }
-  void loadBindingImage(id, binding);
+  // 返回 decode 的 Promise，供 W7h 在计数前等待既有 decode 流程；其它调用方仍按原方式忽略返回值。
+  return loadBindingImage(id, binding);
 }
 
 async function loadBindingImage(id, binding) {
@@ -697,6 +712,7 @@ function persistBindingImage(id, binding) {
 
 async function clearLocalImageCache() {
   if (!window.confirm("清除本地图片缓存？\n\n会清空这台浏览器里缓存的全部图片副本，并取消当前项目的图片绑定；项目 JSON、原文与 localStorage 中的项目不受影响。此操作不能撤销。")) return;
+  if (activeNgaImageFetchRun) cancelNgaImageFetch();
   let clearError = null;
   try {
     await queueImageCacheOperation(async () => {
@@ -711,6 +727,7 @@ async function clearLocalImageCache() {
   state.imageBindings.clear();
   state.imageElements.clear();
   state.imageCache.clear();
+  if (!activeNgaImageFetchRun) resetNgaImageFetchSummary();
   renderImageBindings();
   renderInspector();
   renderTimeline();
@@ -736,6 +753,7 @@ function renderImageBindings() {
   const list = $("#imageBindList");
   const images = state.project.nodes.filter((node) => node.kind === "image");
   panel.hidden = images.length === 0;
+  updateNgaImageFetchUi();
   if (images.length === 0) {
     list.innerHTML = "";
     $("#imageBindCount").textContent = "已绑定 0 / 0";
@@ -784,6 +802,7 @@ function handleImageFolderChange(event) {
     bindImageFile(item.id, file);
     bound += 1;
   }
+  if (bound > 0) resetNgaImageFetchSummary();
   renderImageBindings();
   renderInspector();
   renderTimeline();
@@ -812,11 +831,398 @@ function handleImageManualChange(event) {
     toast(`“${file.name}”不是图片文件，未绑定。`, "warn");
     return;
   }
+  resetNgaImageFetchSummary();
   bindImageFile(id, file);
   renderImageBindings();
   renderInspector();
   renderTimeline();
   toast(`已为图片 {{${id}}} 绑定 ${file.name}。`, "success");
+}
+
+/* ===================== W7h 正文图片拉取：只有点击「拉取正文图片」才会联网 ===================== */
+
+function allowedNgaImageUrl(src) {
+  if (typeof src !== "string" || !src) return null;
+  let url;
+  try {
+    url = new URL(src);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  if (url.hostname !== NGA_IMAGE_HOST || url.username || url.password || url.port) return null;
+  return url;
+}
+
+/** 可拉取候选：asset.src 是严格 img.nga.cn，并且该 assetId 确有 image 节点（孤儿 asset 不算）。 */
+function collectNgaImageTargets(project = state.project) {
+  const assetsById = new Map((Array.isArray(project?.assets) ? project.assets : []).map((asset) => [asset?.id, asset]));
+  const nodes = [];
+  for (const node of Array.isArray(project?.nodes) ? project.nodes : []) {
+    if (node?.kind !== "image" || !node.assetId) continue;
+    const asset = assetsById.get(node.assetId);
+    const url = allowedNgaImageUrl(asset?.src);
+    if (!url) continue;
+    nodes.push({ nodeId: node.id, assetId: node.assetId, href: url.href });
+  }
+  return { nodes, urls: new Set(nodes.map((item) => item.href)) };
+}
+
+function countNgaBoundNodes(run) {
+  let bound = 0;
+  for (const item of run.candidates) {
+    const binding = state.imageBindings.get(item.assetId);
+    if (binding && !binding.broken) bound += 1;
+  }
+  return bound;
+}
+
+function ngaImageFileName(href) {
+  let name = "";
+  try {
+    name = new URL(href).pathname.split("/").pop() || "";
+  } catch {
+    name = "";
+  }
+  try {
+    name = decodeURIComponent(name);
+  } catch {
+    // 保留未解码的尾段作文件名。
+  }
+  name = name.replace(/[\u0000-\u001f\u007f]/g, "").replace(/[\\/]/g, "_").trim() || "正文图片";
+  return Array.from(name).slice(0, NGA_IMAGE_NAME_MAX_LENGTH).join("");
+}
+
+function setNgaImageFetchStatus(text, run = null) {
+  if (run && activeNgaImageFetchRun !== run) return;
+  if (run && state.project !== run.project) return;
+  state.ngaImageFetchStatus = text;
+  state.ngaImageFetchStatusProject = state.project;
+  const statusEl = $("#ngaImageFetchStatus");
+  if (statusEl) statusEl.textContent = text;
+}
+
+function resetNgaImageFetchSummary() {
+  if (activeNgaImageFetchRun || state.ngaImageFetchBusy) return;
+  state.ngaImageFetchStatus = "";
+  state.ngaImageFetchStatusProject = state.project;
+  state.ngaImageFetchSummaryShown = false;
+}
+
+function updateNgaImageFetchUi() {
+  const button = $("#ngaImageFetchButton");
+  if (!button) return;
+  const cancelButton = $("#ngaImageCancelButton");
+  const statusEl = $("#ngaImageFetchStatus");
+  const targets = collectNgaImageTargets();
+  const totalNodes = targets.nodes.length;
+  const totalUrls = targets.urls.size;
+  if (statusEl && state.ngaImageFetchStatusProject !== state.project) {
+    state.ngaImageFetchStatus = "";
+    state.ngaImageFetchStatusProject = state.project;
+    state.ngaImageFetchSummaryShown = false;
+  }
+  button.hidden = totalNodes === 0;
+  button.disabled = totalNodes === 0 || state.ngaImageFetchBusy;
+  button.setAttribute("aria-busy", state.ngaImageFetchBusy ? "true" : "false");
+  if (cancelButton) {
+    cancelButton.hidden = !state.ngaImageFetchBusy;
+    cancelButton.disabled = !state.ngaImageFetchBusy;
+  }
+  if(!statusEl) return;
+  if (!state.ngaImageFetchBusy && !state.ngaImageFetchSummaryShown) {
+    if (totalNodes === 0) {
+      state.ngaImageFetchStatus = "";
+    } else {
+      let bound = 0;
+      for (const item of targets.nodes) {
+        const binding = state.imageBindings.get(item.assetId);
+        if (binding && !binding.broken) bound += 1;
+      }
+      state.ngaImageFetchStatus = bound === totalNodes
+        ? `全部已有本地图片，无需拉取（跳过 ${totalNodes} 张已有绑定）`
+        : `共 ${totalNodes} 张正文图（${totalUrls} 个不同地址）；点击「拉取正文图片」后才会联网。`;
+    }
+    state.ngaImageFetchStatusProject = state.project;
+  }
+  statusEl.textContent = state.ngaImageFetchStatus;
+}
+
+/** 只接受完整成功的响应：200 + image/* + blob() 完整读完 + 有 Content-Length 时字节数严格相等。 */
+async function fetchNgaImageComplete(href, signal) {
+  let response;
+  try {
+    response = await fetch(`/api/nga-image?url=${encodeURIComponent(href)}`, {
+      method: "GET",
+      signal,
+      credentials: "omit",
+      cache: "no-store",
+      referrerPolicy: "no-referrer"
+    });
+  } catch (error) {
+    if (signal.aborted) throw error;
+    throw new Error("无法连接本地图片代理（请确认本地服务仍在运行），未绑定，可重试。");
+  }
+  if (response.status !== 200) {
+    let message = `图片代理返回 HTTP ${response.status}，未取得图片，请稍后重试。`;
+    try {
+      const data = await response.json();
+      if (data && typeof data.error === "string" && data.error) message = data.error;
+    } catch (error) {
+      if (signal.aborted) throw error;
+    }
+    throw new Error(message);
+  }
+  const contentType = response.headers.get("content-type") || "";
+  const mediaType = contentType.split(";")[0].trim().toLowerCase();
+  if (!/^image\/[a-z0-9!#$&^_.+-]+$/i.test(mediaType)) {
+    try { await response.body?.cancel(); } catch {}
+    throw new Error(`图片代理返回的不是图片（${mediaType || "缺少类型"}），未绑定。`);
+  }
+  const lengthHeader = response.headers.get("content-length");
+  let expectedLength = null;
+  if (lengthHeader !== null) {
+    const trimmed = lengthHeader.trim();
+    if (!/^\d+$/.test(trimmed) || !Number.isSafeInteger(Number(trimmed))) {
+      throw new Error("图片响应的 Content-Length 无效，未绑定，可重试。");
+    }
+    expectedLength = Number(trimmed);
+  }
+  let blob;
+  try {
+    blob = await response.blob();
+  } catch (error) {
+    if (signal.aborted) throw error;
+    throw new Error("图片读取中断或未完成（连接中断/数据不完整），未绑定，可重试。");
+  }
+  if (expectedLength !== null && blob.size !== expectedLength) {
+    throw new Error(`图片读取不完整：收到 ${blob.size} 字节，长度为 ${expectedLength} 字节，不一致，未绑定，可重试。`);
+  }
+  if (blob.size > IMAGE_CACHE_MAX_FILE_BYTES) throw new Error("图片超过 20 MB 上限，未绑定。");
+  if (blob.size === 0) throw new Error("图片代理返回了空响应，未绑定，可重试。");
+  return { blob, mediaType };
+}
+
+async function processNgaImageGroup(run, group) {
+  if (run.cancelled || state.project !== run.project) return { status: "cancelled" };
+  let downloaded;
+  try {
+    downloaded = await fetchNgaImageComplete(group.href, run.controller.signal);
+  } catch (error) {
+    if (run.cancelled || run.controller.signal.aborted || state.project !== run.project) return { status: "cancelled" };
+    return { status: "failed", reason: error?.message || "拉取图片失败，请稍后重试。", affectedNodes: group.nodes.length };
+  }
+  if (run.cancelled || state.project !== run.project) return { status: "cancelled" };
+  let file;
+  try {
+    file = new File([downloaded.blob], ngaImageFileName(group.href), { type: downloaded.mediaType });
+  } catch {
+    return { status: "failed", reason: "无法生成图片文件，未绑定，可重试。", affectedNodes: group.nodes.length };
+  }
+  const key = imageMatchKey(group.href);
+  // 实现期裁定：同 key 混合组的新 File 只在本会话绑定，绝不覆盖被跳过绑定的旧 IDB 记录。
+  // 保护不依赖旧记录当前是否已加载/是否存在：只要同 key 有被跳过的 nonbroken 绑定，就不写缓存。
+  const preserveCacheRecord = !!(key && run.protectedCacheKeys.has(key));
+  const pending = [];
+  let bindError = null;
+  for (const assetId of group.assetIds) {
+    if (run.cancelled || state.project !== run.project) break;
+    const current = state.imageBindings.get(assetId);
+    if (current && !current.broken) {
+      // 拉取途中被用户手动绑成有效图的 asset 也不覆盖。
+      for (const item of group.nodes) {
+        if (item.assetId === assetId) run.skippedNodeIds.add(item.nodeId);
+      }
+      continue;
+    }
+    try {
+      const decodePromise = bindImageFile(assetId, file);
+      const created = state.imageBindings.get(assetId);
+      if (created && preserveCacheRecord) {
+        // 在 img.decode() 完成、persistBindingImage 运行以前就标成不持久化。
+        created.cacheNote = "not-persisted";
+      }
+      pending.push({ assetId, promise: Promise.resolve(decodePromise) });
+    } catch (error) {
+      bindError = error;
+      break;
+    }
+  }
+  const settled = await Promise.allSettled(pending.map((item) => item.promise));
+  if (state.project !== run.project) return { status: "cancelled" };
+  const failedAssets = pending
+    .filter(({ assetId }) => {
+      const binding = state.imageBindings.get(assetId);
+      return !binding || binding.broken;
+    })
+    .map((item) => item.assetId);
+  const affectedNodes = group.nodes.filter((item) => failedAssets.includes(item.assetId)).length;
+  if (!bindError && affectedNodes === 0 && settled.every((item) => item.status === "fulfilled")) return { status: "success" };
+  if (run.cancelled) return affectedNodes === 0 && !bindError ? { status: "success" } : { status: "cancelled" };
+  if (bindError) {
+    return {
+      status: "failed",
+      reason: `图片已下载，但绑定失败（${bindError?.message || "未知原因"}），可重试。`,
+      affectedNodes: affectedNodes || group.nodes.length
+    };
+  }
+  return {
+    status: "failed",
+    reason: affectedNodes > 0
+      ? "图片已下载，但无法解码或绑定，未写入缓存，可重试。"
+      : "图片已下载，但绑定过程出现异常，未写入缓存，可重试。",
+    affectedNodes: affectedNodes || group.nodes.length
+  };
+}
+
+function updateNgaImageFetchProgress(run) {
+  if (activeNgaImageFetchRun !== run || state.project !== run.project) return;
+  const parts = [`正在拉取正文图片：已绑定 ${countNgaBoundNodes(run)}/${run.totalNodes} 张（已请求 ${run.requestedUrls}/${run.totalUrls} 个地址）`];
+  if (run.skippedNodeIds.size > 0) parts.push(`跳过 ${run.skippedNodeIds.size} 张已有绑定`);
+  const failures = [...run.failures.values()];
+  if (failures.length > 0) {
+    const affected = failures.reduce((sum, item) => sum + item.affectedNodes, 0);
+    parts.push(`${failures.length} 个地址拉取失败，影响 ${affected} 张图`);
+  }
+  setNgaImageFetchStatus(parts.join(" · "), run);
+}
+
+function describeNgaImageFetchResult(run) {
+  const failures = [...run.failures.values()];
+  const affected = failures.reduce((sum, item) => sum + item.affectedNodes, 0);
+  const parts = [`${run.cancelled ? "已取消" : "已完成"}：已绑定 ${countNgaBoundNodes(run)}/${run.totalNodes} 张`];
+  if (run.skippedNodeIds.size > 0) parts.push(`跳过 ${run.skippedNodeIds.size} 张已有绑定`);
+  if (failures.length > 0) parts.push(`${failures.length} 个地址拉取失败，影响 ${affected} 张图`);
+  if (run.cancelled) {
+    const unfinished = Math.max(0, run.totalUrls - run.succeededUrls - failures.length);
+    parts.push(`已成功 ${run.succeededUrls} 个地址，未完成 ${unfinished} 个地址`);
+  }
+  if (run.skippedNodeIds.size === run.totalNodes && run.totalNodes > 0) parts.push("全部已有本地图片，无需拉取");
+  let text = parts.join(" · ");
+  if (run.fatalError) text += `\n异常：${run.fatalError}`;
+  failures.forEach((item, index) => {
+    text += `\n失败 ${index + 1}：${item.label}（影响 ${item.affectedNodes} 张）：${item.reason}`;
+  });
+  return text;
+}
+
+function cancelNgaImageFetch() {
+  const run = activeNgaImageFetchRun;
+  if (!run || run.cancelled) return;
+  run.cancelled = true;
+  try { run.controller.abort(); } catch {}
+  const cancelButton = $("#ngaImageCancelButton");
+  if (cancelButton) cancelButton.disabled = true;
+  setNgaImageFetchStatus(`正在取消… 已绑定 ${countNgaBoundNodes(run)}/${run.totalNodes} 张`, run);
+}
+
+async function startNgaImageFetch() {
+  if (activeNgaImageFetchRun) return;
+  const project = state.project;
+  const targets = collectNgaImageTargets(project);
+  if (targets.nodes.length === 0) return;
+  const run = {
+    project,
+    candidates: targets.nodes,
+    totalNodes: targets.nodes.length,
+    totalUrls: 0,
+    groupsByHref: new Map(),
+    skippedNodeIds: new Set(),
+    initiallySkippedAssetIds: new Set(),
+    protectedCacheKeys: new Set(),
+    controller: new AbortController(),
+    cancelled: false,
+    requestedUrls: 0,
+    succeededUrls: 0,
+    failures: new Map(),
+    fatalError: null
+  };
+  for (const item of run.candidates) {
+    const binding = state.imageBindings.get(item.assetId);
+    if (binding && !binding.broken) {
+      run.skippedNodeIds.add(item.nodeId);
+      run.initiallySkippedAssetIds.add(item.assetId);
+      continue;
+    }
+    let group = run.groupsByHref.get(item.href);
+    if (!group) {
+      group = { href: item.href, label: ngaImageFileName(item.href), nodes: [], assetIds: [] };
+      run.groupsByHref.set(item.href, group);
+    }
+    group.nodes.push(item);
+    if (!group.assetIds.includes(item.assetId)) group.assetIds.push(item.assetId);
+  }
+  for (const item of run.candidates) {
+    if (!run.initiallySkippedAssetIds.has(item.assetId)) continue;
+    const binding = state.imageBindings.get(item.assetId);
+    if (!binding || binding.broken) continue;
+    const key = binding.key || imageBindingKeyForAsset(item.assetId);
+    if (key) run.protectedCacheKeys.add(key);
+  }
+  const groups = [...run.groupsByHref.values()];
+  run.totalUrls = groups.length;
+  if (groups.length === 0) {
+    state.ngaImageFetchSummaryShown = true;
+    setNgaImageFetchStatus(`已绑定 ${run.totalNodes}/${run.totalNodes} 张 · 跳过 ${run.totalNodes} 张已有绑定 · 全部已有本地图片，无需拉取。`);
+    return;
+  }
+  activeNgaImageFetchRun = run;
+  state.ngaImageFetchBusy = true;
+  state.ngaImageFetchStatusProject = project;
+  state.ngaImageFetchSummaryShown = false;
+  const skipText = run.skippedNodeIds.size > 0 ? ` · 跳过 ${run.skippedNodeIds.size} 张已有绑定` : "";
+  setNgaImageFetchStatus(`正在拉取正文图片：已绑定 ${countNgaBoundNodes(run)}/${run.totalNodes} 张（已请求 0/${run.totalUrls} 个地址）${skipText}`, run);
+  try {
+    renderImageBindings();
+    const queue = groups.slice();
+    const worker = async () => {
+      while (!run.cancelled) {
+        const group = queue.shift();
+        if (!group) return;
+        run.requestedUrls += 1;
+        updateNgaImageFetchProgress(run);
+        let result;
+        try {
+          result = await processNgaImageGroup(run, group);
+        } catch (error) {
+          result = {
+            status: run.cancelled ? "cancelled" : "failed",
+            reason: `处理图片时出现异常（${error?.message || "未知原因"}），未绑定，可重试。`,
+            affectedNodes: group.nodes.length
+          };
+        }
+        if (result.status === "cancelled") return;
+        if (run.cancelled && result.status !== "success") return;
+        if (result.status === "success") run.succeededUrls += 1;
+        else run.failures.set(group.href, { label: group.label, reason: result.reason, affectedNodes: result.affectedNodes });
+        if (state.project !== run.project) return;
+        if (!run.cancelled) updateNgaImageFetchProgress(run);
+        renderImageBindings();
+      }
+    };
+    await Promise.all(Array.from({ length: NGA_IMAGE_FETCH_CONCURRENCY }, () => worker()));
+  } catch (error) {
+    run.fatalError = error?.message || "未知错误";
+  } finally {
+    if (activeNgaImageFetchRun === run) {
+      activeNgaImageFetchRun = null;
+      state.ngaImageFetchBusy = false;
+      if (state.project === run.project) {
+        state.ngaImageFetchSummaryShown = true;
+        setNgaImageFetchStatus(describeNgaImageFetchResult(run));
+        renderImageBindings();
+        renderInspector();
+        renderTimeline();
+        syncExportImageNotice();
+        drawNow();
+      } else {
+        state.ngaImageFetchStatus = "";
+        state.ngaImageFetchStatusProject = state.project;
+        state.ngaImageFetchSummaryShown = false;
+        renderImageBindings();
+      }
+    }
+  }
 }
 
 function rollFormulaHtml(node) {
@@ -1525,6 +1931,11 @@ async function handleFile(file) {
       if (importMeta.collapsedContentCount > 0) {
         toast(`有 ${importMeta.collapsedContentCount} 处折叠内容未导入`, "warn");
       }
+      const detectedTargets = collectNgaImageTargets();
+      if (detectedTargets.nodes.length > 0) {
+        // 只提示，不自动请求；用户必须亲自点「拉取正文图片」。
+        toast(`检测到 ${detectedTargets.nodes.length} 张正文图（${detectedTargets.urls.size} 个不同地址）`);
+      }
     }
   } catch (error) {
     toast(`文件没有读成功：${error.message}`, "error");
@@ -2003,6 +2414,12 @@ function bindEvents() {
   $("#imageFolderInput").addEventListener("change", handleImageFolderChange);
   $("#imageManualInput").addEventListener("change", handleImageManualChange);
   $("#imageCacheClearButton").addEventListener("click", () => { void clearLocalImageCache(); });
+  $("#ngaImageFetchButton").addEventListener("click", () => {
+    void startNgaImageFetch().catch((error) => {
+      toast(`拉取正文图片时出错：${error?.message || "未知错误"}`, "error");
+    });
+  });
+  $("#ngaImageCancelButton").addEventListener("click", () => cancelNgaImageFetch());
   $("#imageBindList").addEventListener("click", (event) => {
     const trigger = event.target.closest("[data-action]");
     if (!trigger) return;
@@ -2036,6 +2453,7 @@ function bindEvents() {
           toast(`本地图片缓存删除失败（${describeImageCacheError(error)}）。刷新后这张图片可能仍会恢复；可重试或点“清除本地图片缓存”。`, "warn");
         });
       }
+      resetNgaImageFetchSummary();
       renderImageBindings();
       renderInspector();
       renderTimeline();

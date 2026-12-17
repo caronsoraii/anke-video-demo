@@ -1208,6 +1208,14 @@ M4 结论：**退回（必须项 4 条）**；上一轮 7 条必须项经其独�
 
 ## W7h（工单；M4 审阅需修订 3 条已并入，已派 w7h-executor）：NGA 正文图片代理 + 前端「拉取正文图片」
 
+**必须项清单（M4 审阅只看这段；详写/验收见下）**
+1. 纯 Node 固定路由 `GET /api/nga-image?url=`；同源校验；host 仅 `img.nga.cn` 且逐跳校验重定向；不转 Cookie/Authorization；仅浏览器 UA 伪装；20MB/15s/并发2/no-store/不落盘/非 image 拒。
+2. 默认只拉未绑定或 broken；已有 nonbroken 的 binding/object URL/IDB 逐字不动（同 key 混合组新 File 仅本次 session，不覆盖旧 IDB；不提供覆盖开关）；S=N 按钮禁用或提示「全部已有本地图片，无需拉取」。
+3. 截断/中断必须失败：只有 200 + image/* + `response.blob()` 完整且 Content-Length 严格一致才 `bindImageFile`；>20MB/断开/长度不符不建 binding、不写 IDB、可读可重试，绝不 200+截断体。
+4. 前端按钮「拉取正文图片」仅用户点击才联网、导入后不自动；按完整 URL 去重、同 File 绑同 URL 可拉 assetId；进度「已绑定 X/N 张」、提示「检测到 N 张正文图（M 个不同地址）」、失败「F 个地址拉取失败，影响 K 张图」、跳过「S 张已有绑定」；逐 URL 失败可读可重试不阻断。
+5. 成功复用 bindImageFile→decode→IndexedDB（W7d 上限/失败不删旧缓存/不写 project JSON）；并发≤2；取消或 busy+结束汇总；不新增依赖、不改旧断言、CI 不访问真实 NGA；真实一次性验收须先告知用户同意。
+6. DATA-CONTRACT 写全代理安全/UA 理由/数字口径/默认跳过与混合组例外；不做 W8/authorid/跨页，不改 parser/renderer/export/html-blocks。
+
 **状态**：M4 W7p 通过并放行 W7h/W8；W7h 工单已送 M4 审（`40f4e334-e604-4366-a1a3-ec6dd160118f`），**M4 审阅结论：需修订 3 条（默认不覆盖已有有效绑定 / 截断中断必须失败 / 数字口径自洽）；已按 3 条修订，可直接派 `w7h-executor`（不必再送审）**。一次一张：**本单不写、不做 W8**（链接导入、跨页合并、作者页重编号口径等留 W8 工单）。
 
 **依据**：W7p 结论（WORK-ORDERS 上节）：NGA 正文图公开可读——①带 Referer、②不带 Referer、③page.goto 三种方式均 200 image/*、字节+sha 一致；匿名无登录 cookie context 也 200（**不需要登录态、不需要 Referer**）；但站点对非浏览器 UA 返回 567，所以代理必须用浏览器 UA（唯一伪装点，见下）。真实样本 35 个 image 节点 / 35 assets 对应 **30 个唯一 URL**（5 张重复）。`img.nga.cn` 是唯一实测通过且允许的图片 host。
@@ -1247,6 +1255,9 @@ M4 结论：**退回（必须项 4 条）**；上一轮 7 条必须项经其独�
 9. **文档**：`docs/DATA-CONTRACT.md` §7 追加 W7h 行：固定代理路由与参数、同源/Origin/Sec-Fetch-Site 校验、host 白名单+重定向复验、浏览器 UA 理由、不转发 cookie/Authorization、20MB/15s/并发2/no-store/不落盘、非 image 拒绝、**超限/中断/Content-Length 不符必须失败、绝不 200+截断**；前端按钮 id/文案、不自动拉图与「检测到 N 张正文图（M 个不同地址）」提示、**进度（已绑定 X/N 张）与失败汇总（F 个地址失败，影响 K 张图）的数字口径**、**默认跳过已有有效绑定且本单不提供覆盖**、按 URL 去重+同 File 绑多 assetId、逐图失败可重试、复用 W7d 缓存上限。不写 W8 口径进本单可写「W8 另议」。
 
 10. **补充口径（M4 非阻塞建议，建议照做）**：代理用 Node 内置 `fetch`（需 Node ≥18，与本机一致）或 `node:https`，**不新增依赖**；`url` query 参数长度上限建议 ≤2048，超限可读 400；手动跟随重定向时相对 `Location` 用当前 URL 作 base 解析。成功响应透传上游 `Content-Type`、**不要加 `Content-Disposition`**；`binding.name` 用 URL pathname 尾段并截断 ≤60 字符。旧浏览器不支持 Fetch Metadata（无 `Sec-Fetch-Site`）→ 会 403，UI 给可读提示「请使用新版 Chrome/Edge」（不得放宽同源校验）。
+
+
+**实现期裁定（主会话，2026-12-17 晚）：同 URL 混合状态的 IDB 保护**。W7d 的 IndexedDB 以 `imageMatchKey(src)` 为 key，同 URL 多个 assetId 共用一条记录；若同 URL 组混合了「已有 nonbroken 被跳过」和「unbound/broken 可拉」，仍只请求该 URL 一次并 `bindImageFile` 可拉 id，但**本轮新 File 仅在会话生效，不覆盖该 key 既有 IDB 记录**（新 binding 标不持久化，如 cacheNote="not-persisted"/等价 skip-persist，decode 前生效；旧 binding/object URL/旧 IDB record 逐字不动）。其它正常成功路径照旧走 W7d 持久化；刷新后仍由旧记录恢复属预期。验收加该混合同 key 场景断言。M4 两条提醒亦已转给执行方：S=N 时按钮禁用或提示「全部已有本地图片，无需拉取」；真实一次性人工验收须先告知用户并同意，不自动联网。
 
 ### 验收（全部实跑；临时脚本只放 `.tmp-tests` 且不入库；真实样本不入库）
 
