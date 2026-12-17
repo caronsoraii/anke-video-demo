@@ -54,7 +54,8 @@
 | W7f | 导入带图项目包（读取侧校验→现有 loadProject/bindImageFile） | W7e | 已完成（2026-12-17 晚，M4 通过） |
 | W7g | NGA 保存页 HTML 适配（仅楼主、文件导入、无网络） | W7f | ✅ 2026-12-17 M4 二次复审通过，已 commit/push；四档 62/62、48/48、70/70、22/22 |
 | W7p | NGA 登录态真机探针（W7h/W8 前置，无产品代码） | W7g | ✅ 2026-12-17 M4 唯一最终结论通过；A/A'/B/C/D 全接受；已清理；W7h/W8 放行（先 W7h 后 W8） |
-| W8 | 链接取页（参考） | W4 | 纲要 |
+| W7h | NGA 正文图片代理 + 前端「拉取正文图片」 | W7p | M4 审阅需修订 3 条已并入，已派 w7h-executor 实现中（W8 不写） |
+| W8 | 链接导入（NGA、仅楼主、多页；CDP + 用户登录） | W7p/W7h | 已放行；待 W7h 之后才写工单（一次一张） |
 | W9 | 书签脚本（参考） | W4 | 纲要 |
 | M1 系列 | 解析器规则扩展 | 需要真实样本 | 暂缓 |
 
@@ -1202,3 +1203,61 @@ M4 结论：**退回（必须项 4 条）**；上一轮 7 条必须项经其独�
 - **author 差异裁决（M4）**：非阻塞，不为它单独返工 W7g；**并入 W8 一起改**：`floors[].author` 用 `UID:<uid>` 回退（uid 取首个 a.author 的 href，已验证 UID 过滤正确）；**禁止**改成“取第一个文本非空的 a.author”（#0 会取到被引用者）。#0 楼后续三个文本 UID 是被引用用户。
 - **新关键事实（必须写进 W8）：`authorid` 只看作者页的楼层号是作者页重新编号的作者页序号，不是原帖楼层号**。M4 实测：普通页 1+2 的楼主 13 楼（#0/#6/#10/#15 + #22/#25/#29/#32/#34/#35/#37/#38/#39）的正文按相同顺序出现在 authorid 第1页（首句命中12/13，未命中为引用楼，因点赞数文本不同）；authorid 第1页楼层号与容器 id 均连续 0–19。普通页楼主 104 个 lazy URL 全出现在 authorid 页（missing=0），authorid 多出 50 个来自第3页起。→ 若 W8 用 authorid 页，`floors[].index` 是作者页序号、不能当原帖楼层号；要原帖楼层号只能抓普通页+客户端按 UID 过滤（本帖普通页 1576 页 vs 作者页 118 页，约13倍请求，首批不做）。
 - **清理完成**：已用 CDP `Browser.close` 关闭专用 Chrome（进程 0、9333 无 LISTENING，仅 TIME_WAIT）；已删临时 profile `C:\Users\tonyc\AppData\Local\Temp\dsh-bgsfz7\nga-browser-profile`；已删 `.tmp-tests` 下全部 W7p 探针/诊断脚本、日志与 `w7p-result.json`（22 个），清理后无 w7p 临时文件。W7h 工单见本节之后（送 M4 审）；W8 工单待 W7h 之后写。
+
+---
+
+## W7h（工单；M4 审阅需修订 3 条已并入，已派 w7h-executor）：NGA 正文图片代理 + 前端「拉取正文图片」
+
+**状态**：M4 W7p 通过并放行 W7h/W8；W7h 工单已送 M4 审（`40f4e334-e604-4366-a1a3-ec6dd160118f`），**M4 审阅结论：需修订 3 条（默认不覆盖已有有效绑定 / 截断中断必须失败 / 数字口径自洽）；已按 3 条修订，可直接派 `w7h-executor`（不必再送审）**。一次一张：**本单不写、不做 W8**（链接导入、跨页合并、作者页重编号口径等留 W8 工单）。
+
+**依据**：W7p 结论（WORK-ORDERS 上节）：NGA 正文图公开可读——①带 Referer、②不带 Referer、③page.goto 三种方式均 200 image/*、字节+sha 一致；匿名无登录 cookie context 也 200（**不需要登录态、不需要 Referer**）；但站点对非浏览器 UA 返回 567，所以代理必须用浏览器 UA（唯一伪装点，见下）。真实样本 35 个 image 节点 / 35 assets 对应 **30 个唯一 URL**（5 张重复）。`img.nga.cn` 是唯一实测通过且允许的图片 host。
+
+**基线**：W7p docs 已提交 + 本 W7h 修订（四档基线数字来自 W7p 后的 HEAD `16dcaee`）；四档为 `npm test` **62/62**、`check:ui` **48/48**、`--import` **70/70**、`--export` **22/22**。W7h 不得改旧断言期望、不新增依赖/安装（`playwright-core` 已有但**本单服务端不得引入浏览器自动化**）。
+
+**目标**：在现有本地服务加一个安全受限的纯 Node 图片代理，并在左栏图片绑定面板加「拉取正文图片」按钮：用户点按钮才逐个拉取 NGA 正文图，成功经现有 `bindImageFile` → decode → IndexedDB；失败逐图可读、可重试、不阻断文本导入；同 URL 只下一次、同一 File 绑到该 URL 的所有 assetId。**不自动拉图、不做页面抓取、不做 W8。**
+
+**允许改动**：`src/server.mjs`、`src/web/app.js`、`src/web/index.html`、`src/web/styles.css`（仅新按钮/进度的必要样式）、`tests/server.test.mjs`（可新 `tests/nga-image-proxy.test.mjs`）、`scripts/check-ui.mjs`、`docs/DATA-CONTRACT.md`。**不改** `package.json`、`playwright-core` 依赖/版本、`src/core/*`（html-blocks/image-bindings/parser/timeline 等）、`src/web/renderer.js`、`src/web/export-worker.js`、`scripts/render-video.mjs`、真实样本文件；不加新依赖。README/HANDOFF/ROADMAP/账本由规划方后补。
+
+**必读**（用 `rg -n` 定位，不整份读 app.js）：
+- `src/server.mjs` 全文 218 行：`createDemoServer`、请求分发 155–206、现有 `sendJson`、第 215 行 `server.listen(port, "127.0.0.1")`（**保持不变**）。
+- `src/web/app.js`：`state`（约 60–70 行）、`IMAGE_CACHE_MAX_FILE_BYTES/PROJECT_BYTES`（25–26 行）、`bindImageFile`/`loadBindingImage`/`persistBindingImage`（575–696）、`clearLocalImageCache`/`renderImageBindings`（698–769）、`handleImageFolderChange`/`handleImageManualChange`（771–820）、`handleFile`（约 1450–1550）、图片绑定事件（约 2001–2050）。
+- `src/web/index.html` 85–116（import 按钮 / `fileInput` / `imageBindPanel`，注意旧 id 与旧行为保留）。
+- `src/core/image-bindings.js`（`imageMatchKey` 的 key 口径；本单不改它）。
+- `tests/server.test.mjs`（现有 node:test 2 条与 `listening`/`closing` helper）、`tests/image-bindings.test.mjs`、`scripts/check-ui.mjs`（顶部 `createDemoServer`、`withImport/withExport` 分支和 W7a/W7d 的图片绑定/缓存断言）。
+- `docs/DATA-CONTRACT.md` §7 的 W7d 行（图片绑定 IndexedDB/上限）与 W7g 行（NGA 导入 assets src）。
+
+### 实现要求（逐条必须）
+
+1. **纯 Node 代理**：在 `src/server.mjs` 的 `createDemoServer` 现有请求分发里加**固定路由** `GET /api/nga-image?url=<编码后的完整 http(s) URL>`（其他方法 405；未知路径仍 404）。不在服务端/运行时引入 Playwright、启动浏览器或任何自动化；`server.listen(port, "127.0.0.1")` 保持原样。只代理这一种图片请求，**不代理页面、不做任意 URL 代理**。
+
+2. **同源校验（安全硬约束）**：代理必须校验浏览器同源证据，拒绝跨站/跨源。要求：`Origin` 存在时必须等于本服务自身 origin（由请求 `Host` 推 `http://<host>`，`Origin` 不等于即 403）；`Sec-Fetch-Site` 存在时必须是 `same-origin`（`cross-site`/`same-site`/`none` 等拒绝 403）；两者都缺失时不视为同源证据、拒绝 403（check-ui 用真实同源 `fetch` 应带 `Sec-Fetch-Site: same-origin`；如实测浏览器缺头请回报，不要放宽成任意站点可调）。可用 `Referer` 同源作补充但不得作为唯一放行依据。
+
+3. **URL/host 白名单**：只允许 `http:`/`https:` 的绝对 URL；`new URL()` 解析后 **hostname 必须严格等于 `img.nga.cn`**（不允许 `img.nga.cn.evil.com`、`evil.cn`、IP 字面量、带 userinfo/异常端口、相对/畸形 URL；拒绝 `data:`/`file:`/`javascript:` 等）。实现重定向时**必须手动跟随**（如 `redirect: "manual"`），每一跳都重新做协议/host 校验；跳到非 `img.nga.cn` 立即 403 且不得发出下一跳；跳数建议 ≤3。**不得把白名单做成 query 可改参数**。
+
+4. **出站请求头与唯一伪装点**：只带安全的浏览器 UA（现代桌面 Chrome UA 常量，理由写进 DATA-CONTRACT：站点对非浏览器 UA 返回 567，W7p 已实测 Chrome UA 的图片 GET 200；这是 HTTP 头兼容，不是绕登录/验证码）。**不得转发**入站请求的任何 `Cookie`、`Authorization`、其它任意头给图站；不带登录态也可以（W7p 已证）。**不构造 `rand`、不绕过 403/验证码、不请求页面/其它 host**；图片 URL 本身原样 GET（可带 `Accept: image/*`，**不需要 Referer**）。不要打印/记录完整 URL 的 query（若日志，只记 host + path 末段或完全不记）；不落盘。
+
+5. **响应与上限：截断/中断必须失败，不得当成功**：只接受上游 `content-type` 为 `image/*` 的 2xx；非 image/无类型（如 html 挑战页）→ 可读错误（如 415），不要把 HTML 当图片。流式读取响应，字节数>**20 MB**（20×1024×1024，与 `IMAGE_CACHE_MAX_FILE_BYTES` 同口径）**必须按失败处理：返回明确错误（已发 200 头前可 413；已发 200 头后越界必须立刻 `destroy` 断开客户端连接），绝不返回“200 + 截断体”当成功**（若 Content-Length 已超限可先拒）。若上游给了有效 `Content-Length`，转发它并在流结束时/结束后校验字节数；上游提前断开、读取异常或长度不符也按失败处理。成功时**透传上游 `Content-Type`**（不要加 `Content-Disposition`）；**超时**默认 15s（可给测试注入短超时；超时给可读 504 或等价错误）；**全服务并发上限 2**（超出 429 或排队，但真正上游并发绝不超过 2）；所有响应（含成功二进制与错误）`Cache-Control: no-store`。403/567/404/429/超时/连接失败等都给前端可读的 JSON 错误（含状态语境，不泄漏上游正文）。不要更改现有 `/api/export`、静态文件等行为。
+
+6. **前端入口（用户点才拉；数字口径统一）**：`#imageBindPanel` 加一个 `button`，建议 id `#ngaImageFetchButton`，文案「**拉取正文图片**」；仅当当前项目 assets 中 host 严格 `img.nga.cn` **且该 assetId 对应一个 image 节点**（避免孤儿 asset 让按钮误显示）时才显示/可用（其它站点/无图项目不显示或禁用）。建议加 `#ngaImageFetchStatus`（aria-live）。**导入后不自动发请求**：NGA HTML（以及以后 W8）导入成功后只提示「**检测到 N 张正文图（M 个不同地址）**」（N=可拉取的 NGA 正文图节点数，M=不同 URL 数；真实样本为 **检测到 35 张正文图（30 个不同地址）**；若已有同类 toast，可追加 info toast，不得替换 W7g 的确认/告警），用户必须亲自点按钮。进度统一用节点数口径写死：**「已绑定 X/N 张」**（N=当前项目可拉取 NGA 正文图节点总数，真实样本 35；X=其中当前非 broken 已绑定的节点数），不要用 URL 数当分母；可另外标「已请求 U/M 个地址」但不得混淆。**跳过与失败汇总**：默认跳过已有有效绑定时写「**跳过 S 张已有绑定**」（S=跳过的 image 节点数；按节点数，不按 URL 数）；失败写「**F 个地址拉取失败，影响 K 张图**」（F=失败的唯一 URL 数，K=被这些 URL 影响的节点数），并逐图给可读原因。按钮点击后要防重入（busy/disabled），并显示进度与结束汇总；**拉取期间提供取消**（独立取消按钮或再次点击取消），取消也要能恢复按钮、显示已成功/未完成汇总。多标签同时拉撞服务端并发 2 的 429 按可读失败处理、可稍后重试。
+
+7. **逐图拉取与绑定（默认不覆盖已有有效绑定；完整读完才算成功）**：候选来自当前 `state.project.assets` 的 `src`（host 严格 `img.nga.cn`，且对应 image 节点）；**默认只拉取未绑定或 `binding.broken` 的 assetId**。已有 nonbroken 绑定的 asset 默认**跳过**：不调用 `bindImageFile`、不触碰其 binding、object URL 与 IndexedDB 记录，进度/汇总写「跳过 S 张已有绑定」（S=跳过的节点数）。**本单不提供覆盖已有有效绑定的选项**（以后若要提供必须是默认关的显式勾选 + warn「将用网络图覆盖本地图片且不可恢复」；本单不做）。同一 URL 若只有部分 assetId 可拉，则仍只请求一次该 URL，成功后只对可拉取的 assetId 绑定，已绑定的不动。**按完整 URL 分组去重**：同一 URL 只向 `/api/nga-image` 请求一次，并只计一次失败。**成功判据必须全部满足**：HTTP `status === 200`、`content-type` 为 `image/*`、**`await response.blob()` 完整成功**（无网络中断/读取异常；若响应给了 `Content-Length`，`blob.size` 必须严格等于它）；任何不满足/中断/超限/长度不符都判失败：**绝不调用 `bindImageFile`、不新建 binding、不写 IndexedDB**，保留旧绑定/旧缓存，toast/面板可读、可重试。成功后用该响应生成**同一个 File 对象**（`new File([blob], name, {type})`，type 取响应 image/*；`name` 用 URL pathname 尾段、长度 ≤60 字符避免左栏溢出）并遍历该 URL 的**所有可拉取 assetId** 调现有 `bindImageFile(id, file)`（同 File 绑到所有可拉 id；全量样本 35 节点/30 唯一 URL）。并发最多 2（可更保守串行 1）；**成功路径必须复用现有** `bindImageFile` → `loadBindingImage` decode → `persistBindingImage`/IndexedDB（W7d 单图 20MB、项目 300MB、同 key 覆盖、失败不删旧缓存、`source="session"` 等全部沿用；不新建存储、不写项目 JSON/localStorage）。**失败逐图可读并可重试**：单 URL 失败不抛 pageerror、不阻断其它 URL/文本导入；失败原因（403/567/415/超时/超 20MB/非图片/网络/长度不符）在面板或 toast 可读，允许再次点击（或逐条重试）只重试未成功 URL。已成功的不重复下载。收到非图片/错误/截断时绝不 `bindImageFile`。
+
+8. **不变量**：不改 parser/renderer/导出；不把 `imageData` 或任何缓存信息写入项目 JSON；不动旧导入/自动匹配/清除缓存/带图包流程；不自动联网（除用户点击代理按钮）；不把 NGA 图片原始字节/HTML 写进仓库或日志；不改变 N 计数/节点数；不用 `context.cookies()`/`storageState()`（本单不用浏览器自动化的登录态）。W8 的 CDP、authorid、跨页等一律不在本单。
+
+9. **文档**：`docs/DATA-CONTRACT.md` §7 追加 W7h 行：固定代理路由与参数、同源/Origin/Sec-Fetch-Site 校验、host 白名单+重定向复验、浏览器 UA 理由、不转发 cookie/Authorization、20MB/15s/并发2/no-store/不落盘、非 image 拒绝、**超限/中断/Content-Length 不符必须失败、绝不 200+截断**；前端按钮 id/文案、不自动拉图与「检测到 N 张正文图（M 个不同地址）」提示、**进度（已绑定 X/N 张）与失败汇总（F 个地址失败，影响 K 张图）的数字口径**、**默认跳过已有有效绑定且本单不提供覆盖**、按 URL 去重+同 File 绑多 assetId、逐图失败可重试、复用 W7d 缓存上限。不写 W8 口径进本单可写「W8 另议」。
+
+10. **补充口径（M4 非阻塞建议，建议照做）**：代理用 Node 内置 `fetch`（需 Node ≥18，与本机一致）或 `node:https`，**不新增依赖**；`url` query 参数长度上限建议 ≤2048，超限可读 400；手动跟随重定向时相对 `Location` 用当前 URL 作 base 解析。成功响应透传上游 `Content-Type`、**不要加 `Content-Disposition`**；`binding.name` 用 URL pathname 尾段并截断 ≤60 字符。旧浏览器不支持 Fetch Metadata（无 `Sec-Fetch-Site`）→ 会 403，UI 给可读提示「请使用新版 Chrome/Edge」（不得放宽同源校验）。
+
+### 验收（全部实跑；临时脚本只放 `.tmp-tests` 且不入库；真实样本不入库）
+
+1. `node --check` 所有改动/新 mjs = 0；四档 **旧断言全部保留**：`npm test` ≥62、`node scripts/check-ui.mjs` ≥48、`--import` ≥70（修改共用 check-ui，必须实跑）、`node scripts/check-ui.mjs --export` **22**（必须完整实跑）；console/pageerror 0。**新断言条数请报实际，不得改旧期望**。
+2. **代理 mock 单测（不访问真实 NGA；注入 fake fetch/短超时）**至少覆盖：合法 `https://img.nga.cn/...` 200 image/png 正常转发（字节一致）；上游 403、567、404 非 2xx 可读错误；200 但 `text/html` 非图片拒；连接/超时错误；**>20MB（含 Content-Length 超限/流中越界）必须为失败、绝不返回 200+截断体（已发 200 头后越界须 destroy）**；上游在 20MB 后断开 / Content-Length 不符也必须失败；畸形/缺失 url、非 http(s)、userinfo、其他 host、`img.nga.cn.evil.com`、IP 均拒绝；同源通过；`Origin` 不同源/`Sec-Fetch-Site: cross-site` 拒绝；重定向到非白名单 host 拒绝（白名单内重定向可测；相对 Location 以当前 URL 解析）；**不转发**入站 `Cookie`/`Authorization`（fake fetch 捕获 headers 无这些）；并发≥3 时上游实际并发≤2（第3个 429 或排队）；响应 `Cache-Control: no-store`；日志不泄漏完整 query（若测）。
+3. **前端 `check-ui`（不访问真实 NGA）**：
+   - 导入合成 NGA 夹具后**未点按钮不调代理**；提示含「**检测到 N 张正文图（M 个不同地址）**」；点 `#ngaImageFetchButton` 后逐 URL 调代理（注入 fake 上游/mock，记录请求、并发≤2）；进度用「**已绑定 X/N 张**」（N=节点数，不用 URL 数当分母）；同一 URL 多个 assetId 得到同一 File/全部绑定（覆盖重复 URL 组）；一张失败显示可读原因且可重试（汇总「**F 个地址拉取失败，影响 K 张图**」两个数字），其它成功不阻断；重试后成功；成功后刷新仍从 IndexedDB 恢复（沿用 W7d 断言；页面 console/pageerror 0）。
+   - **默认不得覆盖已有有效绑定（M4 必须项）**：先给某 asset 建立本地绑定（nonbroken），记录其 binding 关键字段/object URL 字符串/IndexedDB record（含 file 字节或 sha）后执行拉取；断言这些**逐字不变**、没有调用该 assetId 的 `bindImageFile`（可用 spy/等价证据）、面板/汇总含「**跳过 S 张已有绑定**」；未绑定或 broken 的才拉。**本单不提供覆盖开关**。失败不删旧缓存。
+   - **截断/中断必须判失败（M4 必须项）**：mock 上游在超过 20MB 后断开（或 200 image/png 但 body 读取 reject / Content-Length 不符）→ 前端必须判失败：**不建 binding、不写 IndexedDB、可读原因、可重试**；不得把部分 blob 交给 `bindImageFile`；之后成功重试可正常绑定。
+   - 旧 48/70/22 条全部仍过。
+4. **真实一次性人工验收（本机联网，不入 CI）**：用 W7g 真实保存样本经文件导入：提示应为「**检测到 35 张正文图（30 个不同地址）**」且不自动联网；点「拉取正文图片」→ **30 个唯一 URL 全 200 image/\***、**35 个 image 节点/assetId 全绑定**（无 broken）、进度「**已绑定 35/35 张**」、刷新后从 IndexedDB 恢复、pageerror 0；首次未点前确认无代理请求；记录不含 cookie/正文/图片字节的脱敏数字。若真实有 403/567，按可读失败+重试呈现，不绕过、不重试轰炸。
+5. `git status` 只允许工单列出的文件；`git diff` 不含 W8/authorid/链接导入实现。完成后回固定 5 行：改动/验收（含新条数）/未完成/不符/建议。
+
+**完成定义**：用户导入 NGA 保存页后看到「检测到 35 张正文图（30 个不同地址）」提示但不自动联网；点「拉取正文图片」后经本地受限纯 Node 代理按 URL 去重、并发≤2 拉回全部 35 张正文图，绑定 35 assetId 且 30 唯一 URL 仅下载一次（进度「已绑定 X/35 张」）；**默认跳过已有有效绑定且不触碰其 binding/IDB（本单无覆盖开关）**；**成功只在 200+image/*+body 完整读完后才 `bindImageFile`，截断/中断/长度不符一律失败、不建 binding、不写 IDB**；成功经既有 IndexedDB 缓存刷新恢复；失败逐图可读可重试且不影响旧绑定/文本；代理对 cross-site、非白名单、重定向越界、非图片、超限、超时、并发等都有可读、安全、有限的处理；旧四档只增不减、无 pageerror、CI 零真实 NGA 请求。W8 与任何页面抓取/登录态不实现。
