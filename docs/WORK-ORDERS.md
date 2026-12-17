@@ -53,7 +53,7 @@
 | W7e | 导出带图项目包（客户端 ZIP store，零依赖） | W7d | 已完成（2026-12-17 晚，M4 通过） |
 | W7f | 导入带图项目包（读取侧校验→现有 loadProject/bindImageFile） | W7e | 已完成（2026-12-17 晚，M4 通过） |
 | W7g | NGA 保存页 HTML 适配（仅楼主、文件导入、无网络） | W7f | ✅ 2026-12-17 M4 二次复审通过，已 commit/push；四档 62/62、48/48、70/70、22/22 |
-| W7p | NGA 登录态真机探针（W7h/W8 前置，无产品代码） | W7g | 进行中：专用 Chrome 已开（工作区外临时 profile），待用户手动登录；A/B/C/D 未跑 |
+| W7p | NGA 登录态真机探针（W7h/W8 前置，无产品代码） | W7g | ✅ 2026-12-17 M4 唯一最终结论通过；A/A'/B/C/D 全接受；已清理；W7h/W8 放行（先 W7h 后 W8） |
 | W8 | 链接取页（参考） | W4 | 纲要 |
 | W9 | 书签脚本（参考） | W4 | 纲要 |
 | M1 系列 | 解析器规则扩展 | 需要真实样本 | 暂缓 |
@@ -1184,3 +1184,21 @@ M4 结论：**退回（必须项 4 条）**；上一轮 7 条必须项经其独�
 - 从该路径启动可见 Chrome 的提权多次被监工“技术失败（未执行）”/驳回；`mcp__python` 写该目录为 PermissionError，说明实际提权未生效。`--no-sandbox` 仅临时探针用，W8 产品化禁用。
 - 为继续 W7p，实际专用 profile 改用 **DSH 会话临时区** `C:\Users\tonyc\AppData\Local\Temp\dsh-bgsfz7\nga-browser-profile`（仍在工作区外、窗口可见、普通用户临时区，非默认浏览器 profile；不碰默认 cookie 库）。可见 Chrome 已启动：`--no-sandbox --remote-debugging-address=127.0.0.1 --remote-debugging-port=9333`，9333 响应正常、页面为 NGA 首页；**等用户手动登录**。探针结束即关闭 Chrome 并删除该 profile；不在工作区留 profile。
 - 与 M4 裁决路径（`%LOCALAPPDATA%\骰幕\...`）不同之处如实记录在此；安全意图（仓库外、非默认浏览器、可清理）满足。若 M4 坚持该精确路径，需先解决提权审批。
+
+### W7p 探针结果（2026-12-17 23:44；M4 唯一最终结论：通过）
+
+**口径修订（M4 2026-12-17 23:41，已执行）**：取 NGA 正文页必须 `page.goto` + 等 JS 渲染完成后的 DOM（`page.content()` 或页面内 document）。`context.request.get` 返回**未渲染 UBB 源码**（200、GBK、82,925B、20 postbox、目标 UID 4 个作者，但 0 个 `#N` 锚点、0 个 img、0 个 data-srclazy，正文含 `[img]`/`[size]`/`[url]`），**不能用于取 NGA 正文页**；W8 抓取层据此不能做成纯 HTTP。`page.goto` 首次 document 403「访客不能直接访问」→ 站点 JS 约 0.5s 后自行跳到 `…&rand=<n>` → 200；只等待、不构造 rand、不改请求、不绕过 403；若不跳转/持续 403 判该页失败并给可读提示、不重试轰炸。串行、间隔 ≥1s。**本单结束前 M4 要用同一 CDP 复验 C/D，故 Chrome、临时 profile、临时脚本尚未清。**
+
+- **A（修订口径重记：通过）**：`page.goto` 第 1 页：首 403 在 114ms、200 在 511ms（最终 URL 带 rand=787，`tid/page/rand`）；渲染后 postbox 20、`#N` 锚点 20、楼主 4 楼 `[0,6,10,15]`、`img[data-srclazy]` 36（楼主容器内 35）、`.collapse_content` 4、`.urltip` 29、全页 img 129（src http 43、about:blank 61）；楼主四容器内 img 69，`data-nw`/`data-nh` 各 35/35 齐全。原 `context.request.get` 的失败证据保留在 `checks.A_rawRequest`。
+- **A'（渲染后 DOM → W7g 对比保存页）**：floors 0/6/10/15，区间 0–850/850–1828/1828–2651/2651–3690，text 3690、非空行 145、145 节点（56/39/15/35）、0 warning、35 assets、30 唯一 src/key（null 0）、hosts 全 img.nga.cn、widths [320,200]、heights [320,342,200]、35 占位独立行、offset 全对、12 噪声词命中 0、`site:"nga"`+`confirmed:true`+`skipped:[]`+`collapsedContentCount:0`；35 个 asset src 与保存页**同序同集**（缺 0 多 0），宽高一致；35 个都在 data-srclazy 集合，无头像/表情/src 混入（虽然楼主容器 img=69、http src=16）。**唯一差异：渲染后 `floors[].author` 全为空串，保存页为 `UID:62428443`**——渲染后每目标楼有多个 `a.author`（#0 有 7 个、其余各 2 个），首个 `author b` 文本为空但 href uid 正确（UID 筛选仍对），其后 `userlink author b nobr` 的 UID 文本来自引用、不能盲取。待 M4 裁决是否要 W7g 为渲染后 DOM 补 author 规则；W7g 未改。
+- **B（通过）**：`authorid=62428443` page1（403 120ms→200 521ms、rand=741）20 postbox、floorList 0–19、distinctAuthorCount=1、onlyTargetAuthor=true；page2（403 58ms→200 456ms、rand=102）20 postbox、floorList 20–39、onlyTargetAuthor=true → **page 生效**。两页都经历 403→JS rand。总页数：分页「末页」`title="最后页 第118页"` href page=118 → **作者页共 118 页**；`pageLinkMax=118`（page1 pageLinkNums [1,2,3,4,118]，page2 [1,2,3,4,5,118]）。
+- **C（通过；关键）**：从 A 渲染后 data-srclazy 取 3 个不同 URL（host 全 img.nga.cn）：png `lsQ19w-4kwtK1xT1kS8w-8w.png` 70,177B sha16 `a0bb89dcb47d408c`；jpg `lsQpzi8-kcy5KgToS8w-9i.jpg` 16,107B sha16 `68ea6342059f0056`；gif `lsQ2t-ahiuZ1wT1kS6o-6o.gif` 700,060B sha16 `977e21f095050519`。**①context.request 带 Referer、②context.request 不带 Referer、③page.goto 后 response.body()：三方式均 200、content-type 为 image/png|jpeg|gif、字节与 sha 三法一致、img.decode() 全 true。** 另新建匿名 context（无登录 cookie，带浏览器 UA+Referer）三张也全 200 image 同字节 → **不需要登录 cookie；不需要 Referer**。④兜底未触发（前三种已成功）。无 403/567。
+- **D（通过；容器 id 必测）**：第1–3页 `page.goto` 渲染后串行（403→200：56→444ms、54→445ms、59→446ms），各 postbox 20、captchaHint=false、无封禁/异常码；floorList page1 0–19、page2 20–39、page3 40–59。**正文容器 id 数字与楼层号三页各 20/20 匹配、0 失配、0 空容器、每楼恰 1 个容器，id 全形如 `postcontentandsubject<数字>`；page2 的容器数字是 20–39（全帖号，不是页内序号）**。W7g `extractBlocks` 直接吃 page2/3 会按设计返回「未找到主楼（#0），无法确认楼主，请保存含第 1 楼的页面」（0 结果）→ W8 必须由含 #0 的页确定楼主、多页合并后再 linearize（不能对单页盲调 extractBlocks 当成功）。5 张图全部 200 image/*（前3同 C；另2张 png `lsQ2t-6dinK1sT1kS5k-5k.png` 65,689B sha16 `a744e077d8c2d62a`、`lsQ2t-epm2K1rT1kS5k-5k.png` 64,737B sha16 `cc046cecd99d60ed`）。
+- **留证**：`.tmp-tests/w7p-result.json`（脱敏，A/A_rawRequest/A_prime/B/C/D）；临时脚本 `.tmp-tests/w7p-probe*.mjs`、`w7p-probeB/C/D.mjs`、诊断脚本等保留供 M4 复验，复验后才删。
+
+**M4 同 CDP 独立复验 + 唯一最终结论（2026-12-17 23:47 左右）：通过 —— A/A'/B/C/D 全部接受，放行 W7h/W8（先 W7h 后 W8，一次一张；工单先送审，唯一结论后才实现）。**
+
+- M4 独立复验（同一 9333，只读；3 次页面+4 次图片请求，串行≥1s，无风控，脚本已删）：A `…&page=1&rand=339`，postbox20、楼层锚点20、失配0、楼主 [0,6,10,15]、srclazy36、collapse4、urltip29、img129；A' 与基线逐项一致，唯一差异仍是 `floors[].author` 空；C 同 URL 不带 Referer 三张全 200 image/jpeg|png，字节+sha16 与我报一致，匿名 context 也 200 同字节；D page2 `…&page=2&rand=697`，floors 20–39、容器 id 20–39、失配0（该页楼主楼层 22/25/29/32/34/35/37/38/39）；B authorid page1 `…&authorid=62428443&rand=753`、20 楼、distinctUids 仅 `["62428443"]`、失配0。
+- **author 差异裁决（M4）**：非阻塞，不为它单独返工 W7g；**并入 W8 一起改**：`floors[].author` 用 `UID:<uid>` 回退（uid 取首个 a.author 的 href，已验证 UID 过滤正确）；**禁止**改成“取第一个文本非空的 a.author”（#0 会取到被引用者）。#0 楼后续三个文本 UID 是被引用用户。
+- **新关键事实（必须写进 W8）：`authorid` 只看作者页的楼层号是作者页重新编号的作者页序号，不是原帖楼层号**。M4 实测：普通页 1+2 的楼主 13 楼（#0/#6/#10/#15 + #22/#25/#29/#32/#34/#35/#37/#38/#39）的正文按相同顺序出现在 authorid 第1页（首句命中12/13，未命中为引用楼，因点赞数文本不同）；authorid 第1页楼层号与容器 id 均连续 0–19。普通页楼主 104 个 lazy URL 全出现在 authorid 页（missing=0），authorid 多出 50 个来自第3页起。→ 若 W8 用 authorid 页，`floors[].index` 是作者页序号、不能当原帖楼层号；要原帖楼层号只能抓普通页+客户端按 UID 过滤（本帖普通页 1576 页 vs 作者页 118 页，约13倍请求，首批不做）。
+- **清理完成**：已用 CDP `Browser.close` 关闭专用 Chrome（进程 0、9333 无 LISTENING，仅 TIME_WAIT）；已删临时 profile `C:\Users\tonyc\AppData\Local\Temp\dsh-bgsfz7\nga-browser-profile`；已删 `.tmp-tests` 下全部 W7p 探针/诊断脚本、日志与 `w7p-result.json`（22 个），清理后无 w7p 临时文件。W7h 工单见本节之后（送 M4 审）；W8 工单待 W7h 之后写。
