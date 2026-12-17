@@ -49,6 +49,7 @@
 | R2a | 坏项目全量校验与加载事务（数据安全） | W7c（R1 已通过） | 已完成（2026-12-17 晚，M4 通过） |
 | R2b | 自动保存失败可感知 + 图片解码失败状态 | R2a | 已完成（2026-12-17 晚，M4 通过） |
 | W4b | HTML 线性化 origin.offset 去字符串搜索（契约正确性小修） | W4R、R2b | 已完成（2026-12-17 晚，M4 通过、无必须项） |
+| W7d | 本地图片绑定持久化到 IndexedDB（素材随行前置） | W7c、R2b | 已展开，待派发（2026-12-17 晚） |
 | W8 | 链接取页（参考） | W4 | 纲要 |
 | W9 | 书签脚本（参考） | W4 | 纲要 |
 | M1 系列 | 解析器规则扩展 | 需要真实样本 | 暂缓 |
@@ -815,6 +816,42 @@ const result = await page.evaluate(async ({ origin, html }) => {
 **M4 复审**：通过，无必须项。M4 独立用 Node 验 9 组 linearize 偏移（含跨楼/混排/重复 floor/孤儿/空楼层）与 8 组 emitBlock textOffset 的 br/空段边界，全对。规划方独立实跑最终工作树：三文件 node --check 0；`npm test` **45/45**（+8）；`check:ui` **37/37**；`--import` **49/49**（+1）；`--export` **22/22**（日志 `D:\DSworkspace\.tmp-tests\w4b-review-export.log`，结束并清理）。另旧/新对比探针（旧副本===git HEAD 版本）：3 个官方 HTML 夹具 old linearize 输出 JSON 全等；真实样本 2298 字/12 层/17 assets 全独立图，17 个 offset 全切回真占位且与旧 firstIndexOf 一致；`git status` 仅 4 文件。
 
 **非阻塞（未做）**：手写 blocks 若 inline 缺 textOffset 且同块更早有同 id 字面，块内 `indexOf` 回退仍可能指字面量（生产路径 extractBlocks 始终带 textOffset；已在 DATA-CONTRACT 写明此边界）；linearize 多维护三组局部 Map（线性复杂度，长稿无感）；孤儿块 offset=-1 的既有约定保留，若将来 W8/W9 用 origin 做位置互跳需先处理无 floor 的 -1 情况。M4 提到的“旧 W7b 边界行”经核对当前文件已是「R2b 已处理」表述；本次再把上述 fallback 边界补进 DATA-CONTRACT。
+
+---
+
+## W7d 本地图片绑定持久化到 IndexedDB（素材随行前置）
+
+**目标**：用户当前选过的本地图片绑定不再刷新/重拆就丢：按 `imageMatchKey(src)` 存入浏览器 IndexedDB（存 File/Blob 快照，不存 blob URL、不写项目 JSON / localStorage、不发网络请求）；刷新页面或换成相同 src 的 HTML/重新拆解后，自动为新项目 assets 恢复绑定并走现有 decode/broken 逻辑。加单图 20 MB / 单项目总量 300 MB 上限、失败可读提示、「清除本地图片缓存」入口（二次确认）、恢复来源可见。**这是素材随行的第一小单：不下载远程图片，不做导出带图包，不碰多站点/W6。**
+
+**基线（2026-12-17 晚，HEAD `4b9b363`，工作树干净）**：`npm test` **45/45**、`check:ui` **37/37**、`--import` **49/49**、`--export` **22/22**。环境同前：`mcp__python__run_code` subprocess + `TEMP/TMP/TMPDIR=D:\DSworkspace\.tmp-tests`；`--export` 约 4 分钟，Popen 日志轮询；每条都要实跑。
+
+**M4 已审方向（2026-12-17 晚会话回信，必须遵守）**：① 索引键用 `imageMatchKey(src)`，绝不用 assetId；同一 src key 跨 HTML/不同编号可识别；② 存 File/Blob 快照，不存 objectURL，恢复重建 objectURL + `loadBindingImage`（broken 照旧）；③ 上限单图建议 20 MB、单项目 300 MB，超限不存并提示；IndexedDB 配额失败要可读提示，不得静默；④ 提供「清除本地图片缓存」按钮 + 二次确认；⑤ `loadProject` 清理语义改为按新项目 assets 的 key 恢复，恢复不到的才清；必须保住 R2a `previous` 快照回滚（失败时旧绑定与 blob URL 完好）；⑥ 更新旧 W7a「只在当前页面会话」断言与 DATA-CONTRACT 的会话绑定文案（不改 W7c src 继承语义）；⑦ UI 区分「本次选择」与「来自上次缓存」。
+
+**允许改动**：`src/web/app.js`、`src/web/index.html`、`scripts/check-ui.mjs`、`docs/DATA-CONTRACT.md`；如需少量样式可改 `src/web/styles.css`。不新增依赖、不新建模块、不改 renderer/server/export/旧断言条件（只按第 6 条改名或补充新语义）。README/HANDOFF/ROADMAP/账本由规划方随后同步。
+
+**步骤**
+
+1. **IndexedDB 小库（app.js 内）**：DB 名 `dice-reel-image-bindings`、version `1`、object store `bindings`、keyPath `key`（确保 `onupgradeneeded` 创建）。record 至少 `{ key: imageMatchKey(src), file: File/Blob, savedAt?: number }`，File 的 name/type/size 由快照保留（也可另存同值）。用 Promise 包装 open/getAll/put/delete/clear；不要把 objectURL/assetId 落库。**键用图片 src 的 `imageMatchKey(src)`**：由 `asset.id` 找到 `state.project.assets` 的 src；key 为 null 就不持久化（当前会话内绑定仍可用，要有可读提示）。**init 时序采用 M4 推荐的 (a)：`init()` 保持同步，先按原顺序 renderAll，启动时序不变；随后异步 `getAll` 到内存 cache Map（key→record），完成后给当前 assets 按 key 追补恢复并重绘（renderImageBindings/renderInspector/renderTimeline/drawNow，或 renderAll）。追补只对当前尚无绑定的 asset，不能覆盖/revoke 用户在异步完成前刚手动选的绑定；若项目已换，用当前 state 重新校验。IndexedDB 不可用（`indexedDB` 未定义/open 失败）时静默降级为纯会话绑定并给一条 toast，不得 pageerror、不得阻断演示。**
+2. **绑定内存态与来源**：保留 `state.imageBindings` 仍以 assetId 为 key 给现有 UI/导出用；新增按 key 的会话/缓存查询（例如 Map<key,record>；可从当前绑定 + assets 推导）。由缓存/会话库恢复出的 binding 重建新 `URL.createObjectURL(file)` 并走 `loadBindingImage(id,binding)`（成功 `imageElements`、失败 broken 逻辑不变）。`binding.source`（或同义字段）区分 `"cache"`（来自 IndexedDB 恢复）与 `"session"`（本次页面选的）；`renderImageBindings` 的行状态和 `imageInspector` 的 status 对有效绑定追加来源标签：**「已绑定 · 文件名 · 本次选择」/「已绑定 · 文件名 · 来自上次缓存」**；broken 仍显示「无法显示 · 文件名（请换一张）」不加来源也可。**session-only 绑定（key 为 null / 超 20 MB / 超 300 MB / IDB 写入失败）刷新后必然丢失，来源标签须体现「未写入缓存」**（如「已绑定 · 文件名 · 本次选择 · 未写入缓存」），别让用户以为它也会恢复；成功落库后不显示未写入。现有 W7a/W7b 的 includes("已绑定")/文件名断言要仍过。`index.html` 的 `.image-bind-hint` 和 app.js 的右栏 `.lock-note` 文案改为解释 IndexedDB 本机缓存（不是项目文件/localStorage；是上次选择的图片副本，可能过期；可清除）；不许再说“只保留当前页面”。
+3. **写入时机/限制/错误**：`bindImageFile` 仍同步设当前绑定、解码、即时预览（现有调用不变）。**只在新图 decode 成功后才 put**（以当时 identity/最后有效选择为准），key 相同自然覆盖 = 最后一次成功选择胜出；新图 decode 失败/dirty 时不 put、**不 delete、不改旧记录**，刷新后仍恢复上次成功缓存（标「来自上次缓存」）。超 20 MB / 超 300 MB / key 为 null / IDB 写入失败也**不删除旧记录**。只有用户 `unbind-image` 或清除缓存才 delete。先检查用户文件：`file.size > 20*1024*1024` ⇒ 不落库，toast 说明已超单图 20 MB、未写入缓存（若有旧缓存可提示仍保留）；当前页面绑定可保留供预览。单项目总量：当前项目 assets 的**去重 key** 所对应缓存记录（有旧记录则更新候选，替换旧大小）+ 本次新候选后 `size` 总和 >300 MB ⇒ 不落库并 toast 说明超 300 MB 上限；**300 MB 是单项目口径，全局累积不设硬上限**（靠清除按钮和 IDB 配额失败提示兜底）。IndexedDB 的 put/open/clear 任何失败都 catch：toast 含「本地图片缓存写入失败」与可读原因/下一步（可用“清理缓存后重试”等），当前会话绑定/预览仍可用，禁止 pageerror；成功保存可静默或轻提示。为避免异步乱序，写入/删除用 promise 队列或最后写入校验；销毁/切换前不 revoke 共享 cache 的 File。
+4. **loadProject 恢复与回滚（关键，app.js 约 206-285）**：当前 loadProject 先 `state.imageBindings = new Map()` 再 renderAll，成功后无条件 revoke/clear 旧绑定。W7d 后：在换 state 前从旧 assets+bindings 建会话 record（按 key；**只把 source="session" 的迁作本次会话记录，source="cache" 的继续属于 cache 来源**），新项目准备时按新项目 `assets` 的 src key（prefer 当前会话本次选择，其后 IndexedDB cache）构建 next Map（每 asset 新的 binding+新 blob URL + source），**不能把旧绑定对象的 URL 直接复用**。`previous` 快照/回滚仍保有旧 map；若 renderAll 或后续提交抛错，恢复 previous 并 revoke 本轮新建且未提交的 blob URL，旧绑定不能损坏；成功后才 revoke 旧 map。恢复不到的旧 asset 绑定在 state 清掉（但 cache 记录可仍留 IDB 供别的项目按 key 用）；匹配到 key 的新 asset（即使 id 换了）要恢复。恢复后 `loadBindingImage` 的异步 broken/decode 继续以 identity 守护。W7c `splitSource` 继承 src 元信息逻辑不变；`undo/redo` 不因 W7d 改绑定语义。
+5. **清除缓存入口**：`index.html` 的图片面板加可见按钮 `id="imageCacheClearButton"` 文案「清除本地图片缓存」（现有 `.button-small` 样式可复用）；`bindEvents` 加 click。先 `window.confirm` 二次确认，取消则什么也不做；确认则清空 IDB store、内存缓存/会话记录、**当前 state.imageBindings/imageElements**（revoke 当前 URL）、重绘三处（renderImageBindings/renderInspector/renderTimeline/drawNow），toast「本地图片缓存已清除…」。清完 `#imageBindCount` 归零、刷新也不复活；项目 JSON/localStorage/原文不动。清失败要可读提示。
+6. **unbind/取消绑定与重绑**：现有 `unbind-image` 除了删 state、revoke，还要删该 src key 的持久记录/会话 record，否则 reload 会复活。**坏图/超限/配额失败不删旧记录（刷新回到上次成功图是期望）；只有显式 unbind/清除才删。** `bindImageFile` 中 prev url revoke 等原行为保住。
+7. **check-ui（现 W7a/R2b 都在 `if (!withExport)` 块内，结束约在 619 行；在此块 R2b「重新选择有效图片后恢复已绑定与导出」之后、`if` 结束之前插入 5 条 W7d 断言；之后现有 `#占位自检` 流程仍要求未绑定，所以最后必须清空缓存并刷新确认 0）**：
+   - **A reload 自动恢复**：此时 001/002 都有效绑定（文件名 001=重新绑定.png、002=手动选图.png）。先等/确认 IndexedDB `bindings` 有 2 条（用 `indexedDB.open("dice-reel-image-bindings")` 等 getAll；必要时 waitForFunction）；`page.reload({ waitUntil:"networkidle" })` 后 waitForFunction `#imageBindCount` ===「已绑定 2 / 2」。断言两行都含「来自上次缓存」和各自文件名、`#imageBindList img[src^="blob:"]` 2 个、localStorage 的 JSON 仍与绑定前（无 imageData/data:image）；IDB 2 条 key 是 `imageMatchKey` 生成的（url-pic-abc123def456 / 55aa66bb-cc77-48dd-99ee-0011223344ff 对应 key）。可同时把旧断言「W7a 本地绑定只在当前页面会话，不写入项目存储」改名/补条件成「W7a/W7d 绑定写 IndexedDB 而不写入项目 localStorage」——条数不变。
+   - **B 换 HTML 后按 src key 恢复（非 assetId）**：用 `importedBinding.assets[1].src` 放第一张、`assets[0].src` 放第二张造一个重排的简单 HTML（`article`/图片即可），经 `#fileInput` 导入，等 `#imageBindCount`「已绑定 2 / 2」。断言第一行（id001）含「手动选图.png」、第二行（id002）含「重新绑定.png」（按 key 交换了名字），且都「来自上次缓存」；证明不是按 id。
+   - **C 清除缓存**：点 `#imageCacheClearButton`（dialog auto accept 已存在），等 `#imageBindCount`「已绑定 0 / 2」；断言 IDB store count 0、`#imageBindList img[src^=blob]` 0、toast 含「本地图片缓存已清除」、localStorage 项目 JSON（仍无图片数据）没有被清空；`page.reload` 后仍 0/2。
+   - **D 单图 20 MB 上限且保留旧缓存**：C 清完并 reload 后 0/2。先给 001 手动选正常有效 `SELF_MADE_PNG`（文件名如 `缓存旧图.png`），等绑定成功且 IDB store count=1/name 正确。再用 filechooser 给同一个 001 尝试一个 `size > 20 MB` 的 PNG（可在合法 SELF_MADE_PNG 后补零到 20 MB+1，不要求 decode 成功），等 toast；**只断言**：toast 含 `20 MB` 和「未写入缓存」、页面无新增 pageerror、IDB store 仍是那 1 条旧记录（name 仍 `缓存旧图.png`）；不要求超限的当前会话可用或非 broken。随后 `page.reload`，等待 001 按旧缓存恢复（`已绑定 1 / 2`、行含 `缓存旧图.png` 和「来自上次缓存」），再点 `#imageCacheClearButton` 清到 0/2。
+   - **E IndexedDB 配额失败可读提示且保留旧缓存**：D 清到 0/2 后，先给 001 手动选有效 SELF_MADE_PNG（文件名如 `缓存旧图2.png`），等 IDB count=1。然后在 `page.evaluate` 临时覆盖 `IDBObjectStore.prototype.put` 抛 `DOMException("配额已满","QuotaExceededError")`（或等效能让 put 失败的代理；必须 try/finally 用 page.evaluate 恢复，不能污染后面；覆盖期间不 reload 到丢失原方法），再正常手动选另一个有效 SELF_MADE_PNG（文件名如 `新图失败.png`）给 001，等 toast；断言 toast 含「本地图片缓存写入失败」及原因/空间不足/清理缓存提示，当前页面显示 `新图失败.png` +「本次选择」+「未写入缓存」并仍可用（不 broken、不 pageerror），IDB 仍只有旧 1 条 name=`缓存旧图2.png`。finally 用 page.evaluate 恢复 put 后 `page.reload`，应恢复旧图 1/2、行含 `缓存旧图2.png` 且「来自上次缓存」；再点 `#imageCacheClearButton` 清到 0/2。**确保后续 `#占位自检` 仍看到「未绑定」**。
+   - 这 5 条只加在非 export 的 `if (!withExport)` 块，应使默认 37→**42**、`--import` 49→**54**；`--export` **22** 不变、`npm test` **45** 不变。旧断言只允许上面第 6 条要求的改名/条件同步（并更新 W7b 中“只在当前页面会话”的注释）。若实现/时序需微调断言名可改，条数须一致。
+8. **docs/DATA-CONTRACT.md §7**：改写目前多条“绑定只在当前页面会话/刷新清空”的旧句子（§7 图片绑定条目、顶部 assets 注释、节点说明、W7a/W7c 段）为 W7d 新语义：IndexedDB 本机缓存按 src `imageMatchKey` 索引、存 File/Blob 快照，恢复重建 objectURL；同时仍不进 project JSON/localStorage、不发网络、不写 imageData；缓存与导出临时 `imageData` 是两回事；20MB/300MB 上限、清除入口、来源标签；`loadProject` 按 key 恢复并保留事务回滚。**不改变 W7c 的 src 继承口径**；也把 W7b「临时导出字段」说明与缓存持久分开，避免误以为会进导出。
+
+**验收**
+- `node --check src/web/app.js scripts/check-ui.mjs` → 0。
+- `npm test` **45/45**（不变）；`node scripts/check-ui.mjs` **42/42**；`--import` **54/54**；`--export` **22/22**（完整四档实跑，export 约 4 分钟日志）。旧 W7a/W7b/W7c/R2b/R2a/HTML 断言仍过；页面 console/pageerror 0；`git status` 仅允许文件；exports/jobs 自检残留清空，无样本数据提交。
+- 独立复核：`page.reload` 后恢复确为 IndexedDB，不靠内存 state；localStorage 里仍无 `imageData`/`data:image`；刷新或重拆不再要求重选同一 src key；R2a 提交渲染抛错回滚后旧绑定/画面仍在（现有 rollback 断言 + 若需补验证可用探针）；坏图/超限/配额失败不覆盖旧缓存（重载回到上次成功图），显式 unbind/清除后不复活。
+
+**完成定义**：刷新页面与换同 src HTML/重拆自动按 key 恢复；File/Blob 存 IndexedDB、不写项目存储；来源标签可见且 session-only 标「未写入缓存」；20MB/300MB 限制+IDB 配额失败可读提示；失败不覆盖旧成功缓存；清除按钮二次确认归零；R2a 回滚不被破坏；45/42/54/22 全过且旧断言保持。**（M4 计划审阅的 3 条必须项已并入：失败不清旧 key、D 不证明超限会话可用、init 同步先渲染再异步追补/IDB 不可用降级；5 条断言与总数 42/54/22/45 已获同意。）**
 
 ---
 
