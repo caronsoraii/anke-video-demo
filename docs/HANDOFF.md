@@ -1,9 +1,16 @@
 # 交接与精简工作流（新对话先读这页）
 
-> 更新：2026-12-17 晚。现状是 M0 可运行基线；导入工单 W1、W2、W3a、W3b、W3c、W4、W4R、W7a、W7b、W7c 已通过验收与 M4 审阅。仓库已公开：<https://github.com/caronsoraii/anke-video-demo>。制作计划见 `docs/ROADMAP.md`：**真实样本已到位（骨碌碌书 88 前 12 楼，只存本机）**；W4R 已通过，**W5 经 M4 同意取消**；W7a 本地图片绑定 + **W7b 真图上屏** + **W7c 重拆保留图片 src 元信息**已完成（绑定仍只存本次页面会话）；**W6 实测推后**（有效格式约 1%）；**R1 真素材验收已通过**（2026-12-17 晚：用真实样本的 17 张正文图（CDN 压缩版，本机保存）→ 自动匹配 17/17；切 3–5 楼 4/4；界面导出 123.3s，抽帧与源图像素比对通过）；**R2a 坏项目校验与事务加载已通过验收与 M4**（2026-12-17 晚；硬错拒 / 软警告两级、loadProject 先准备后提交且异常回滚、坏存档启动时不恢复并另存备份）；**R2b 自动保存失败可感知 + 图片解码失败状态已完成**（2026-12-17 晚，M4 通过；坏图标 broken 并拦导出、存储失败 toast / 常驻错误态、成功复位）；**用户新提的后续需求：素材随行（保存 HTML 要连带图片）+ 多站点（骨碌碌/NGA/贴吧文本与素材）支持，未开工**；下一张未派（等用户点名）；一次派一张，不铺开 M1–M5。  
+> 更新：2026-12-17 晚。现状是 M0 可运行基线；导入工单 W1、W2、W3a、W3b、W3c、W4、W4R、W7a、W7b、W7c 已通过验收与 M4 审阅。仓库已公开：<https://github.com/caronsoraii/anke-video-demo>。制作计划见 `docs/ROADMAP.md`：**真实样本已到位（骨碌碌书 88 前 12 楼，只存本机）**；W4R 已通过，**W5 经 M4 同意取消**；W7a 本地图片绑定 + **W7b 真图上屏** + **W7c 重拆保留图片 src 元信息**已完成（绑定仍只存本次页面会话）；**W6 实测推后**（有效格式约 1%）；**R1 真素材验收已通过**（2026-12-17 晚：用真实样本的 17 张正文图（CDN 压缩版，本机保存）→ 自动匹配 17/17；切 3–5 楼 4/4；界面导出 123.3s，抽帧与源图像素比对通过）；**R2a 坏项目校验与事务加载已通过验收与 M4**（2026-12-17 晚；硬错拒 / 软警告两级、loadProject 先准备后提交且异常回滚、坏存档启动时不恢复并另存备份）；**R2b 自动保存失败可感知 + 图片解码失败状态已完成**（2026-12-17 晚，M4 通过；坏图标 broken 并拦导出、存储失败 toast / 常驻错误态、成功复位）；**W4b origin.offset 去字符串搜索已完成**（2026-12-17 晚，M4 通过；独立图结构化、行内图 textOffset，字面占位不再抢偏移）；**用户新提的后续需求：素材随行（保存 HTML 要连带图片）+ 多站点（骨碌碌/NGA/贴吧文本与素材）支持，未开工**；下一张未派（等用户点名）；一次派一张，不铺开 M1–M5。  
 > 给接手的助手：**默认只先读本页 + 用户这一轮的新要求**。不用通读 README、数据契约、进程长文、旧对话或全部截图；需要哪一项再用 `rg`/`read` 取那几行。本页是唯一最小上下文入口。
 
-## 2026-12-17 晚 R2b 自动保存失败可感知 + 图片解码失败状态通过（最新）
+## 2026-12-17 晚 W4b origin.offset 契约修正通过（最新）
+
+- **做了什么（4 文件）**：`src/core/html-blocks.js`（+67/−4）、新建 `tests/html-blocks.test.mjs`（210 行 8 条）、`scripts/check-ui.mjs`（+30，仅 `--import` 1 条）、`docs/DATA-CONTRACT.md`（§7 offset 语义；旧 W7b 已知边界改为 R2b 已处理）；无运行时消费者依赖 `origin`，这是契约正确性小修，不改任何导出/UI 行为。
+  - `linearize` 的 `assets[i].origin.offset` 不再用 `text.indexOf`：独立图按 linesBySlot 结构 `starts[slot] + 行内起点`；行内图在 `emitBlock` 用 `posInSegment = fold(前缀+占位符).length − 占位符.length` 记可选 `textOffset`（fold 后首尾空段 shift/pop，按存活段 `length+1` 累加，含 `<br>` 空行）；linearize 优先 `textOffset`（整数且非负且 `startsWith` 校验），缺失/无效只在所属文本块行内 `indexOf` 回退（找不到 -1，不全文搜）。孤儿 floor 仍 -1，重复 data-floor 仍第一个 slot，第二 meta 零宽；空楼层零宽、楼间 `\n\n` 归前楼与 text 逐字不变。
+- **验证（规划方最终工作树实跑）**：三文件 `node --check` 0；`npm test` **45/45**（+8）；`check:ui` **37/37**；`--import` **49/49**（+1）；`--export` **22/22**（日志 `.tmp-tests/w4b-review-export.log`，结束并清理）。旧/新对比探针：3 个官方 HTML 夹具 old linearize 输出 JSON 全等；真实样本 2298 字/12 层/17 assets 全独立图，17 个 offset 全切回真占位且与旧 `firstIndexOf` 一致；git status 仅 4 文件。**M4 复审通过（无必须项）**：独立用 Node 验 9 组 linearize 偏移和 8 组 emitBlock br/空段 textOffset 边界全对。
+- **非阻塞（未做）**：手写 blocks 的 inline 缺 `textOffset` 且同块更早有同 id 字面时，块内 `indexOf` 回退仍可能指字面（生产 extractBlocks 始终带 textOffset；DATA-CONTRACT 已写明）；linearize 多维护三组局部 Map（线性复杂度，长稿无感）；孤儿块 offset=-1 既有约定保留，若 W8/W9 未来用 origin 做位置互跳需先处理无 floor 的 -1；M4 提到的「旧 W7b 边界行仍过期」经查当前文件已是「R2b 已处理」表述（本次再把 fallback 边界写入 DATA-CONTRACT）。
+
+## 2026-12-17 晚 R2b 自动保存失败可感知 + 图片解码失败状态通过（当天较早，优先于更下方快照）
 
 - **做了什么（3 文件）**：`src/web/app.js`（+76/−26）、`src/web/styles.css`（+4）、`scripts/check-ui.mjs`（+149/−2）。
   - **binding.broken**：`loadBindingImage` 的 `img.decode()` catch 在当前 binding identity 内设 `binding.broken = true`、清 `imageElements`、原 toast，并补 `renderImageBindings / renderInspector / renderTimeline / syncExportImageNotice / drawNow` 五处。broken 不再计入 `已绑定 N / M`；左栏行显示「无法显示 · 文件名（请换一张）」且缩略图回退编号占位；右栏不渲染 preview、`lock-result-line` 不是 pass；时间线 footer「本地图片 · 无法显示」；`exportImageStatus` 的 missing 含 broken；导出提示「还有 N 张图片未绑定或无法显示…」保留旧 W7b 断言子串；`startExport` 拦截；`buildExportImageData` 对 broken 也抛可读错。有效绑定路径的「已绑定 · 文件名」、blob 缩略图和「已绑定 N 张图片」文案保持；重新选择有效图可恢复。
@@ -18,7 +25,7 @@
 - **事务**：`loadProject` 现在先 validate → `structuredClone`→normalize→deriveTimeline（准备），全过才提交；提交期（含 renderAll）抛错则 `Object.assign` 恢复旧 12 个 state 字段（含 imageBindings/imageElements/bindingTargetId）、`context.reset()` 后 `renderAll()` 重绘旧画面、toast、不 scheduleSave；旧 blob URL 的 revoke 与绑定 clear 后移到成功渲染之后。`splitSource` / `sampleButton` 的预清零 `selectedId/currentShotId/pendingTitle` 在失败时也恢复并重绘（规划方复核补的）。`handleProjectFile` 先 validate 再 `askDiscardEdits`，错误 toast（前 3 条 + 总数 + 当前项目未改动）→ 不改 state/localStorage/绑定；`loadSaved` 坏存档不恢复、回退示例、软警告可加载并 toast。R2b 补修后：坏 raw 先另存独立键 `dice-reel-demo-project-v1-bad`（toast「原始存档已另存备份」）；主键在 beforeunload/下次保存仍会被示例覆盖，备份跨关闭保留（此句修正 R2a 当时“仍保留”说法）。
 - **验证（R2a 当时最终工作树实跑）**：`node --check` 4 文件 0；`npm test` **37/37**（新增 `tests/project-validation.test.mjs` 12 条）；`check:ui` **33/33**、`--import` **44/44**（新增 4 条 R2a 断言：软警告、坏 kind 不改 state/绑定、fillRect 注入提交抛错回滚并重绘、新 context 坏存档另存备份且关闭覆盖后备份仍在——最后一条在 R2b 补修后增强）；`--export` **22/22**；旧 W1/W7c 断言仍过。真实样本导入仍 2298 字 / 91 镜、validate 0 errors 0 warnings；旧 `exports` 演示 JSON（缺 assets）也 0/0。**M4 复审：通过，无必须项。**
 - **边界（M4 接受）**：`roll.options` 存在但非数组目前只软警告；实测 renderer.drawChoice 会抛 TypeError，但被 loadProject 事务捕获回滚并 toast，数据不坏；下一张可顺手升为硬错误。**M4 非阻塞（未做，全文见 WORK-ORDERS R2a 节）**：坏存档只在下次修改前保留（已由 R2b 另存独立备份键补修）；splitSource/sampleButton 恢复只有临时探针无持久断言；重拆失败时左栏 sourceInput 已是新文本而项目是旧的（既有行为）；非骰点节点缺 raw/roll 也硬拒略严；node.scene 未校验；prepare 每次 structuredClone 长稿性能待观测。
-- **后续**：R2b 已完成；`origin.offset` 另起小单；用户新提的素材随行 / 多站点后置。R2a 当时未做 R2b，见上方 R2b 最新节。
+- **后续**：R2b 已完成；W4b `origin.offset` 已完成（见上方最新节）；用户新提的素材随行 / 多站点后置。R2a 当时未做 R2b，见上方 R2b 节。
 
 ## 2026-12-17 晚 R1 真素材验收通过（当天较早，优先于更下方快照）
 
@@ -64,7 +71,7 @@
 
 - **审阅结论**：计划送审被「需修订」5 条，全部采纳；W1/W2/W4/W7b 首审退回后修复并复审通过（分别为 `--export` 被新断言污染、目标口径矛盾、`<br>` 不换行、图片 label 压图）；W3a/W3b 通过但有建议；W3c、W4R、W7a、W7c 通过；W7b 复审通过；W5 取消、W6 推后均经 M4 同意。**无未关闭 M4 必须项。**
 - **非阻塞未做（完整措辞见本页下方检查单）**：
-  - 最高优先：**W7b `binding.broken`**（预览 decode 失败但 UI 仍显示已绑定、可点导出，到 renderer 才报错）；**W4 `origin.offset` 用 `indexOf` 的边界**（正文含字面占位符会错，原说 W7 前修，仍欠）；**localStorage 配额/自动保存失败可感知、坏节点全量校验后再替换 state**（归 R2 数据安全）。
+  - 最高优先（均已处理）：**W7b `binding.broken`**（R2b 已修）；**W4 `origin.offset` 用 `indexOf` 的边界**（W4b 已修）；**localStorage 配额/自动保存失败可感知、坏节点全量校验后再替换 state**（R2a/R2b 已完成）。
   - W7c：重拆清空绑定；补「中段/删行 assetId 不重编号」断言；重复编号行为。
   - W7a：无 assets 时提示「0 张可手动选择」；`updateActiveCard` 每次全量重建绑定行；测试删临时目录时机；短 key 子串边界；revealSource 估行略偏。
   - W7b：jobs/<id>.json 仍带 imageData 累积；160MB HTTP/base64/CDP 口径；readBody 超限可能前端收不到 400 文案（drain+413）；大 JSON 不缩进；极小图 contain 放大。
@@ -82,7 +89,7 @@
 
 ### 下一步建议（真素材验收后，等用户点名再派工单）
 
-1. **R2a、R2b 已完成（2026-12-17 晚，M4 通过）**。**下一张未派（等用户点名）**：候选如 `origin.offset` 小单、W6、W8/W9（范围按新需求重议）。一次一张、经用户确认再派。
+1. **R2a、R2b、W4b 已完成（2026-12-17 晚，M4 通过）**。**下一张未派（等用户点名）**：候选如 W6、W4 其余边界小修、W8/W9（范围按新需求重议）。一次一张、经用户确认再派。
 2. 用户新提的两项后续需求（**素材随行拉取**；**NGA / 贴吧文本+素材支持**）已记入 ROADMAP/WORK-ORDERS/账本；先按各自真实样本拆工单再排期，不默认与 R2 并行，开工前需取 NGA/贴吧真实样本核对 DOM、登录要求与图片形态。
 3. W6 继续推后；W8/W9 原「链接取页/书签脚本」的范围需按新需求重议；M1–M5 不全面铺开；不报工期/百分比。
 4. 新接手只读本页顶部最新节；下方为当天时间线与原检查单，有冲突以最新节为准。

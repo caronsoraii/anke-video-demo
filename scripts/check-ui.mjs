@@ -277,6 +277,36 @@ try {
       gululuResult.assets[0].src === "https://image.example/正文一.png" &&
       gululuResult.assets[0].origin.floor === 7 &&
       gululuResult.assets[0].origin.offset === gululuResult.text.indexOf("{{img:001}}"));
+    // W4b：正文先出现字面占位，再在同一段里放真图；行内图与独立图的 offset 都要指向真正生成的占位。
+    const literalPlaceholderHtml = `<!doctype html><html><body>
+<article data-floor="1" data-author="楼主甲">
+  <p><br>正文里提到字面 {{img:001}}，<br><br>然后真正的行内图：<img src="images/w4b-inline.png" alt="行内真图" width="320" height="180"><br></p>
+  <p>这里再写一次字面 {{img:002}}，逗号后面还有独立图。</p>
+  <img src="images/w4b-standalone.png" alt="独立真图" width="640" height="360">
+</article>
+</body></html>`;
+    const literalPlaceholderResult = await page.evaluate(async ({ origin, html }) => {
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const mod = await import(origin + "/src/core/html-blocks.js");
+      const { blocks, floors } = mod.extractBlocks(doc);
+      return { blocks, result: mod.linearize(blocks, floors) };
+    }, { origin, html: literalPlaceholderHtml });
+    const w4bInline = literalPlaceholderResult.blocks.find((block) => block.inline === true && block.src === "images/w4b-inline.png");
+    const w4bInlineOffset = literalPlaceholderResult.result.text.lastIndexOf("{{img:001}}");
+    const w4bStandaloneOffset = literalPlaceholderResult.result.text.lastIndexOf("{{img:002}}");
+    await ok("W4b 字面占位不会抢走真图的 origin.offset（含行内图）",
+      literalPlaceholderResult.result.assets.length === 2 &&
+      literalPlaceholderResult.result.assets[0].id === "001" &&
+      literalPlaceholderResult.result.assets[0].origin.offset === w4bInlineOffset &&
+      w4bInlineOffset > literalPlaceholderResult.result.text.indexOf("{{img:001}}") &&
+      literalPlaceholderResult.result.assets[1].id === "002" &&
+      literalPlaceholderResult.result.assets[1].origin.offset === w4bStandaloneOffset &&
+      w4bStandaloneOffset > literalPlaceholderResult.result.text.indexOf("{{img:002}}") &&
+      literalPlaceholderResult.result.text.slice(w4bInlineOffset, w4bInlineOffset + 11) === "{{img:001}}" &&
+      literalPlaceholderResult.result.text.slice(w4bStandaloneOffset, w4bStandaloneOffset + 11) === "{{img:002}}" &&
+      typeof w4bInline?.textOffset === "number" &&
+      w4bInline.textOffset > 0 &&
+      literalPlaceholderResult.result.floors[0].start + w4bInline.textOffset === w4bInlineOffset);
   }
   if (!withExport) {
     const [download] = await Promise.all([page.waitForEvent("download"), page.click("#saveButton")]);

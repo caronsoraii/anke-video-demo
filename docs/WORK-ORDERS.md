@@ -48,14 +48,14 @@
 | W7c | 重拆保留图片 src 元信息（R1 回归修复） | W7a、W7b | 已完成（2026-12-17，M4 通过） |
 | R2a | 坏项目全量校验与加载事务（数据安全） | W7c（R1 已通过） | 已完成（2026-12-17 晚，M4 通过） |
 | R2b | 自动保存失败可感知 + 图片解码失败状态 | R2a | 已完成（2026-12-17 晚，M4 通过） |
-| W4b | HTML 线性化 origin.offset 去字符串搜索（契约正确性小修） | W4R、R2b | 已展开，待派发（2026-12-17 晚） |
+| W4b | HTML 线性化 origin.offset 去字符串搜索（契约正确性小修） | W4R、R2b | 已完成（2026-12-17 晚，M4 通过、无必须项） |
 | W8 | 链接取页（参考） | W4 | 纲要 |
 | W9 | 书签脚本（参考） | W4 | 纲要 |
 | M1 系列 | 解析器规则扩展 | 需要真实样本 | 暂缓 |
 
-2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4 → W4R → W7a → W7b → W7c → **R2a → R2b**。W4R 后 M4 同意 **取消 W5**（原「只看作者楼层」前提不成立，去噪已由 W4R 吸收）；W7a/W7b/W7c 已完成（本地图片 ID 段匹配 + 手动绑定、真图预览导出、重拆保留 src；绑定只存当前页面会话）；**W6 实测推后**（有效格式约 1%，见 ROADMAP）。**R1 真素材验收已通过（2026-12-17 晚；真实样本 17 张正文图下载到本机、自动匹配 17/17；切 3–5 楼 123.3s 导出与抽帧通过；仅骨碌碌前 12 楼样本）；用户新增后续需求：素材随行拉取 + 多站点（骨碌碌/NGA/贴吧）文本与素材支持，尚未开工。R2a 坏项目校验与事务加载已完成（2026-12-17 晚，M4 通过、无必须项）。R2b 自动保存失败可感知 + 图片解码失败状态已完成（2026-12-17 晚，M4 通过）。下一张未派（等用户点名）。** W8/W9 在 R2 之后按需，范围按新需求重议。同一时间只跑一张。
+2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4 → W4R → W7a → W7b → W7c → **R2a → R2b → W4b**。W4R 后 M4 同意 **取消 W5**（原「只看作者楼层」前提不成立，去噪已由 W4R 吸收）；W7a/W7b/W7c 已完成（本地图片 ID 段匹配 + 手动绑定、真图预览导出、重拆保留 src；绑定只存当前页面会话）；**W6 实测推后**（有效格式约 1%，见 ROADMAP）。**R1 真素材验收已通过（2026-12-17 晚；真实样本 17 张正文图下载到本机、自动匹配 17/17；切 3–5 楼 123.3s 导出与抽帧通过；仅骨碌碌前 12 楼样本）；用户新增后续需求：素材随行拉取 + 多站点（骨碌碌/NGA/贴吧）文本与素材支持，尚未开工。R2a 坏项目校验与事务加载已完成（2026-12-17 晚，M4 通过、无必须项）。R2b 自动保存失败可感知 + 图片解码失败状态已完成（2026-12-17 晚，M4 通过）。W4b origin.offset 去字符串搜索已完成（2026-12-17 晚，M4 通过）。下一张未派（等用户点名）。** W8/W9 在 R2 之后按需，范围按新需求重议。同一时间只跑一张。
 
-> 2026-12-17 晚最新状态请以 [docs/HANDOFF.md](HANDOFF.md) 顶部「2026-12-17 晚 R2b 自动保存失败可感知 + 图片解码失败状态通过（最新）」与 [docs/ROADMAP.md](ROADMAP.md) 为准：没有未关闭的 M4 必须项；R1 真素材验收已通过（骨碌碌）；R2a、R2b 已完成；多站点与素材随行尚未开工。
+> 2026-12-17 晚最新状态请以 [docs/HANDOFF.md](HANDOFF.md) 顶部「2026-12-17 晚 W4b origin.offset 契约修正通过（最新）」与 [docs/ROADMAP.md](ROADMAP.md) 为准：没有未关闭的 M4 必须项；R1 真素材验收已通过（骨碌碌）；R2a、R2b、W4b 已完成；多站点与素材随行尚未开工。
 
 **2026-12-17 真实样本核对（骨碌碌书 88，前 12 楼）。** 用户给出 <https://www.gululu.world/book/88>；规划方把浏览器已渲染的前 12 楼 DOM 存为 `samples/gululu-book88-floor1-12.html`（约 356 KB，只在本机，`.gitignore` 排除 `samples/`）。真实结构：楼层卡 `div[class*="ContentCard_card"][id="floorN"]`，作者 `[class*="AuthorDetails_infoWrapper"] strong`，正文 `[class*="FloorContent_richText"]`（直接子元素为 `RichTextParagraph_container` 与独立 `img`）；段内有 `RichTextParagraph_inlineCommentNumber`（评论数字）与 `RichTextParagraph_menuBtn`（菜单）。旧 `extractBlocks` 实跑：0 个 `article` → body 兜底 → 1 个楼层、author null；文本混入导航/书名/作者/日期/评论数字/`N条评论`；29 张 asset 里 12 张是头像。**因此做 W4R，已完成并通过 M4。** 另：12 层显示作者全是「王子2326」，页面作者名/头像每层相同；**M4 2026-12-17 判定取消 W5，直接做 W7a。**
 
@@ -809,6 +809,12 @@ const result = await page.evaluate(async ({ origin, html }) => {
 - 独立复核：不带字面占位的旧 HTML 三条夹具与原结果完全一致；真实样本 17 张（全是独立图）仍 2298 字 / 17 assets，offset 各自 text 中真占位；`git status` 只含允许文件，页面错误 0。
 
 **完成定义**：独立图按行结构、行内图按 `textOffset` 算出真占位位置；字面占位不再抢 offset；孤儿 -1、空楼层零宽、重复 floor、`\n\n` 归属和 text 串全保持；文档写清；8 条单测 + 1 条 import 集成断言全过（45 / 37 / 49 / 22）。
+
+**实施结果与审阅记录（2026-12-17 晚）**：执行方只改允许的 4 文件：`src/core/html-blocks.js`（+67/−4）、新建 `tests/html-blocks.test.mjs`（210 行 8 条）、`scripts/check-ui.mjs`（+30，仅 `--import` 1 条）、`docs/DATA-CONTRACT.md`（§7 offset 语义；旧 W7b 已知边界行改为 R2b 已处理）。实现：`emitBlock` 对 inline 图块记录 `posInSegment = fold(前缀+占位符).length − 占位符.length`、fold 后首尾空段 shift/pop 后按存活段累加 `length+1`，写可选 `textOffset`；`linearize` 以 linesBySlot 行起点结构化计算独立图 offset（starts[slot]+行内起点），inline 用所属文本块行起点+textOffset、仅 `Number.isInteger && >=0 && startsWith` 才采信，缺失/无效只在本块行内 `indexOf` 回退；孤儿 slot 仍 -1；重复 floor 仍首 slot；text/floors 拼装没动。逐条覆盖 8 类单测：独立图同楼字面（39/51）、inline 同块字面 + textOffset 0/无效回退/跨楼不误搜、跨楼重复字面、混排、空楼层零宽与 `\n\n`、重复 floor 1/2/1/3、孤儿 -1、无字面普通回归。`--import` 用真实 DOMParser→extractBlocks→linearize 验证字面 001 后行内真图 001、字面 002 后独立真图 002，两 offset 与 inline `textOffset` 正确。
+
+**M4 复审**：通过，无必须项。M4 独立用 Node 验 9 组 linearize 偏移（含跨楼/混排/重复 floor/孤儿/空楼层）与 8 组 emitBlock textOffset 的 br/空段边界，全对。规划方独立实跑最终工作树：三文件 node --check 0；`npm test` **45/45**（+8）；`check:ui` **37/37**；`--import` **49/49**（+1）；`--export` **22/22**（日志 `D:\DSworkspace\.tmp-tests\w4b-review-export.log`，结束并清理）。另旧/新对比探针（旧副本===git HEAD 版本）：3 个官方 HTML 夹具 old linearize 输出 JSON 全等；真实样本 2298 字/12 层/17 assets 全独立图，17 个 offset 全切回真占位且与旧 firstIndexOf 一致；`git status` 仅 4 文件。
+
+**非阻塞（未做）**：手写 blocks 若 inline 缺 textOffset 且同块更早有同 id 字面，块内 `indexOf` 回退仍可能指字面量（生产路径 extractBlocks 始终带 textOffset；已在 DATA-CONTRACT 写明此边界）；linearize 多维护三组局部 Map（线性复杂度，长稿无感）；孤儿块 offset=-1 的既有约定保留，若将来 W8/W9 用 origin 做位置互跳需先处理无 floor 的 -1 情况。M4 提到的“旧 W7b 边界行”经核对当前文件已是「R2b 已处理」表述；本次再把上述 fallback 边界补进 DATA-CONTRACT。
 
 ---
 

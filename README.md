@@ -45,10 +45,10 @@ npm start                     # 打开 http://127.0.0.1:4316
 - **原文是唯一真相**。`raw/sourceStart/sourceEnd`、`roll.rawValue/total/options/chosen/check` 是只读证据；`text/scene/expression/duration/theme.style` 是展示。预览与导出共用 `drawFrame(canvas, project, time, images?)`（第 4 参为可选的已解码图片映射），没有故事随机数。
 - 支持演示用单颗选项骰、数值骰、带加减值与阈值说明的基础检定、分组候选项、作者手记。阈值按原文措辞（高于/达到/低于/不超过）判，无阈值不擅自判成功。
 - **未做**：远程图片抓取/下载、用户素材库、角色立绘上传、配音、BGM/音效（当前成片静音）；模型语义标注、人物卡/规则卡、点数对抗/战斗重演、多骰逐颗/嵌套补骰链/批量骰、全格式解析、长片分集断章、取消导出/缓存/协作等。未知说话人只保留名牌，不伪造立绘。
-- **R1 已用真实素材验收（2026-12-17 晚，骨碌碌书 88 前 12 楼本地样本）**：W4R + W7a + W7b 用真实保存页核对（12 层、作者、17 张正文图、2298 字，无噪声）；从 HTML 的 src 下载的 17 张真实图（1 JPEG + 16 WebP，CDN 压缩版，本机不入库）自动匹配 **17/17**；切 3–5 楼重拆为 689 字 / 31 镜 / 123.3s，重新匹配 4/4；界面导出 1280×720、H.264 High、30fps、3699 帧，四帧抽帧与源图平均像素差 4.92–7.08（0–255），contact sheet 目检通过。W7c 保留重拆的图片 src；绑定只存会话；`floor/author` 未进项目 JSON。自动化夹具仍是自制（37 条界面基础 + 11 条 import 追加）。W5 已取消、W6 实测推后。R2a 已加入只读项目校验、事务式 loadProject（提交失败回滚旧 state / 绑定并重绘）、坏存档另存独立备份；R2b 已加入 binding.broken（解码失败不计已绑定、拦导出、可重绑恢复）与自动保存失败可感知（toast + 状态栏错误态 + 成功复位）。**仍未做远程图片自动拉取、NGA/贴吧适配、W6/W8/W9 等。**
+- **R1 已用真实素材验收（2026-12-17 晚，骨碌碌书 88 前 12 楼本地样本）**：W4R + W7a + W7b 用真实保存页核对（12 层、作者、17 张正文图、2298 字，无噪声）；从 HTML 的 src 下载的 17 张真实图（1 JPEG + 16 WebP，CDN 压缩版，本机不入库）自动匹配 **17/17**；切 3–5 楼重拆为 689 字 / 31 镜 / 123.3s，重新匹配 4/4；界面导出 1280×720、H.264 High、30fps、3699 帧，四帧抽帧与源图平均像素差 4.92–7.08（0–255），contact sheet 目检通过。W7c 保留重拆的图片 src；绑定只存会话；`floor/author` 未进项目 JSON。自动化仍用自制夹具（45 条 Node 单测；37 条界面基础 + 12 条 import 追加）。W5 已取消、W6 实测推后。R2a 已加入只读项目校验、事务式 loadProject（提交失败回滚旧 state / 绑定并重绘）、坏存档另存独立备份；R2b 已加入 binding.broken（解码失败不计已绑定、拦导出、可重绑恢复）与自动保存失败可感知（toast + 状态栏错误态 + 成功复位）；W4b 已修正 HTML 线性化 `origin.offset`（独立图结构化、行内图 `textOffset`，字面占位不再抢偏移）。**仍未做远程图片自动拉取、NGA/贴吧适配、W6/W8/W9 等。**
 - 这是为尝味加长的 62 秒样片（原 M0 验收提过 10–15 秒）；用界面把文本换成一条短检定可导出约 12 秒。M1–M5 仍是后续，不因 M0 可跑就宣称完成。
 
-完整字段与支持文法见 [docs/DATA-CONTRACT.md](docs/DATA-CONTRACT.md)。开发与接手请先读 [docs/HANDOFF.md](docs/HANDOFF.md)（顶部 2026-12-17 晚 R2b 最新节与 R1 真素材记录；R2a、R2b、R1 已过，下一张未派）；工单与协作方式在 [docs/WORK-ORDERS.md](docs/WORK-ORDERS.md)，导入路线在 [docs/IMPORT-PLAN.md](docs/IMPORT-PLAN.md)。
+完整字段与支持文法见 [docs/DATA-CONTRACT.md](docs/DATA-CONTRACT.md)。开发与接手请先读 [docs/HANDOFF.md](docs/HANDOFF.md)（顶部 2026-12-17 晚 W4b 最新节与 R1 真素材记录；W4b、R2b、R2a、R1 已过，下一张未派）；工单与协作方式在 [docs/WORK-ORDERS.md](docs/WORK-ORDERS.md)，导入路线在 [docs/IMPORT-PLAN.md](docs/IMPORT-PLAN.md)。
 
 ## 目录与命令
 
@@ -57,15 +57,15 @@ src/core/       parser.mjs 原文→节点+证据；timeline.mjs 派生时长；
 src/web/        app.js 编辑台；renderer.js 唯一画面函数；art/ 四景两角色；index.html/styles.css；export.*
 src/server.mjs  仅回环静态服务 + /api/export 任务（最多 2 并发）
 scripts/        render-video.mjs 实际导出；check-ui.mjs 可复用界面/导出回归
-tests/          node:test 自动测试（当前 37 条）
+tests/          node:test 自动测试（当前 45 条）
 exports/        最终成片、项目 JSON、原文、preview 预览；jobs/ 是运行目录
 ```
 
 ```powershell
 npm start                    # http://127.0.0.1:4316
-npm test                     # 约 0.3 秒，37 条自动测试
+npm test                     # 约 0.3 秒，45 条自动测试
 npm run check:ui             # 独立临时浏览器走 37 项关键交互，约数秒
-node scripts/check-ui.mjs --import  # 额外 11 条 HTML 夹具断言（默认 37 + 11 = 48）
+node scripts/check-ui.mjs --import  # 额外 12 条 HTML 夹具断言（默认 37 + 12 = 49）
 npm run check:export         # 22 项，含 1280×720 短片与 6.6s 含图短导出、回放、下载并自动清理
 npm run export:demo          # 仅要更新最终 1080p 成片时用：本机约 105 秒、1863 帧
 ```
@@ -76,6 +76,6 @@ npm run export:demo          # 仅要更新最终 1080p 成片时用：本机约
 
 ## 路线
 
-当前优先把“导入 → 校正 → 预览 → 导出”的每一步做扎实：文本编码、单文件 HTML 线性化、骨碌碌读者页适配（W4R，真实前 12 楼核对）、本地图片绑定（W7a）、真图上屏/导出（W7b）、重拆保留图片 src（W7c）、R2a 数据安全（只读校验、事务式加载、坏存档另存备份）与 R2b（broken 图片拦截、自动保存失败可感知）已落地；W5 经 M4 同意取消，W6 格式实测后推后（有效约 1%）。R1 真素材验收已通过（骨碌碌前 12 楼）；下一张未派（等用户点名），素材随行与 NGA/贴吧多站点仍未开工。重审后的近期顺序、真样本规则与退出标准见 [docs/ROADMAP.md](docs/ROADMAP.md)；每次只做一张可验收的小工单，验证命令与进度见 [docs/WORK-ORDERS.md](docs/WORK-ORDERS.md)。
+当前优先把“导入 → 校正 → 预览 → 导出”的每一步做扎实：文本编码、单文件 HTML 线性化（W4b 修正真占位 offset）、骨碌碌读者页适配（W4R，真实前 12 楼核对）、本地图片绑定（W7a）、真图上屏/导出（W7b）、重拆保留图片 src（W7c）、R2a 数据安全（只读校验、事务式加载、坏存档另存备份）与 R2b（broken 图片拦截、自动保存失败可感知）已落地；W5 经 M4 同意取消，W6 格式实测后推后（有效约 1%）。R1 真素材验收已通过（骨碌碌前 12 楼）；下一张未派（等用户点名），素材随行与 NGA/贴吧多站点仍未开工。重审后的近期顺序、真样本规则与退出标准见 [docs/ROADMAP.md](docs/ROADMAP.md)；每次只做一张可验收的小工单，验证命令与进度见 [docs/WORK-ORDERS.md](docs/WORK-ORDERS.md)。
 
 这是个还在长出来的早期项目：能做的写在上面，没做的也明确列着。如果你也写过安科、手里有千奇百怪的骰点和帖式，欢迎带样本提 issue —— 真实样本会让解析器更准确；如果你只是想先尝尝味道，直接看那支 62 秒的《雾港夜班邮局》就好。

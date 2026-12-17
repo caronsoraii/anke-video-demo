@@ -68,11 +68,17 @@ function emitBlock(element, floor, blocks, nextId) {
   // 块内既有文字又有图片：图片是行内图片，在文字原位置写入占位符；br 是显式换行。
   const segments = [""];
   const inlineBlocks = [];
+  const inlinePlacements = [];
   for (const part of parts) {
     if (part.img) {
       const id = nextId();
-      segments[segments.length - 1] += `{{img:${id}}}`;
+      const placeholder = `{{img:${id}}}`;
+      const segmentIndex = segments.length - 1;
+      // 用折叠后的长度反推占位符在当前段内的起点；后续追加文字或折叠空白都不会移动它。
+      const posInSegment = fold(segments[segmentIndex] + placeholder).length - placeholder.length;
+      segments[segmentIndex] += placeholder;
       inlineBlocks.push({ type: "image", floor, ...imageInfo(part.img), inline: true });
+      inlinePlacements.push({ segmentIndex, posInSegment });
     } else if (part.br) {
       segments.push("");
     } else {
@@ -81,9 +87,22 @@ function emitBlock(element, floor, blocks, nextId) {
   }
   // 每段各自折叠空白；去掉首尾空段，中间的 br 空段保留为空行。
   const folded = segments.map((segment) => fold(segment));
-  while (folded.length > 0 && folded[0] === "") folded.shift();
+  let removedLeading = 0;
+  while (folded.length > 0 && folded[0] === "") {
+    folded.shift();
+    removedLeading += 1;
+  }
   while (folded.length > 0 && folded[folded.length - 1] === "") folded.pop();
   blocks.push({ type: "text", floor, text: folded.join("\n") });
+  inlineBlocks.forEach((block, index) => {
+    const { segmentIndex, posInSegment } = inlinePlacements[index];
+    // 被去掉的前导空段不贡献换行；其余存活段按各自折叠后的长度加一个换行累加。
+    let offset = posInSegment;
+    for (let foldedIndex = segmentIndex - removedLeading; foldedIndex > 0; foldedIndex -= 1) {
+      offset += folded[foldedIndex - 1].length + 1;
+    }
+    block.textOffset = offset;
+  });
   blocks.push(...inlineBlocks);
 }
 
@@ -167,12 +186,22 @@ export function linearize(blocks, floors) {
   });
 
   const linesBySlot = metas.map(() => []);
+  // 记录图片块在所属 slot 的行下标：独立图自己占一行；行内图沿用同一 slot 最近的文本块行。
+  const imageLineByBlockIndex = new Map();
+  const inlineTextLineByBlockIndex = new Map();
+  const lastTextLineBySlot = metas.map(() => -1);
   sourceBlocks.forEach((block, blockIndex) => {
     if (!block || !slotByIndex.has(block.floor)) return;
     const slot = slotByIndex.get(block.floor);
     if (block.type === "image") {
-      if (!block.inline) linesBySlot[slot].push(`{{img:${imageIds.get(blockIndex)}}}`);
+      if (block.inline !== true) {
+        imageLineByBlockIndex.set(blockIndex, linesBySlot[slot].length);
+        linesBySlot[slot].push(`{{img:${imageIds.get(blockIndex)}}}`);
+      } else {
+        inlineTextLineByBlockIndex.set(blockIndex, lastTextLineBySlot[slot]);
+      }
     } else if (block.type === "text") {
+      lastTextLineBySlot[slot] = linesBySlot[slot].length;
       linesBySlot[slot].push(block.text ?? "");
     }
   });
@@ -194,6 +223,17 @@ export function linearize(blocks, floors) {
     else nextStart = starts[slot];
   }
 
+  // 每行在楼内拼接文本中的起点：前面各行长度之和，加上每个换行的一个字符。
+  const lineStartsBySlot = linesBySlot.map((lines) => {
+    const lineStarts = [];
+    let cursor = 0;
+    lines.forEach((line) => {
+      lineStarts.push(cursor);
+      cursor += line.length + 1;
+    });
+    return lineStarts;
+  });
+
   const resultFloors = metas.map((floor, slot) => ({
     index: floor.index,
     author: floor.author ?? null,
@@ -205,6 +245,29 @@ export function linearize(blocks, floors) {
   sourceBlocks.forEach((block, blockIndex) => {
     if (!block || block.type !== "image") return;
     const id = imageIds.get(blockIndex);
+    const placeholder = `{{img:${id}}}`;
+    let offset = -1;
+    const slot = slotByIndex.get(block.floor);
+    if (slot !== undefined) {
+      const base = starts[slot];
+      if (block.inline !== true) {
+        const lineIndex = imageLineByBlockIndex.get(blockIndex);
+        if (lineIndex !== undefined) offset = base + lineStartsBySlot[slot][lineIndex];
+      } else {
+        const lineIndex = inlineTextLineByBlockIndex.get(blockIndex);
+        if (lineIndex !== undefined && lineIndex >= 0) {
+          const line = linesBySlot[slot][lineIndex];
+          const lineStart = base + lineStartsBySlot[slot][lineIndex];
+          const textOffset = block.textOffset;
+          if (Number.isInteger(textOffset) && textOffset >= 0 && line.startsWith(placeholder, textOffset)) {
+            offset = lineStart + textOffset;
+          } else {
+            const found = line.indexOf(placeholder);
+            if (found >= 0) offset = lineStart + found;
+          }
+        }
+      }
+    }
     assets.push({
       id,
       src: block.src ?? "",
@@ -214,7 +277,7 @@ export function linearize(blocks, floors) {
       origin: {
         floor: block.floor,
         blockIndex,
-        offset: text.indexOf(`{{img:${id}}}`)
+        offset
       }
     });
   });
