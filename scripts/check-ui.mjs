@@ -6,6 +6,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { createDemoServer } from "../src/server.mjs";
+import { parseStoredZip } from "../src/core/zip-store.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const withExport = process.argv.includes("--export");
@@ -491,6 +492,49 @@ try {
       reparsedBinding.assets[0].src.includes("url-pic-abc123def456") &&
       reparsedBinding.assets[1].src.includes("55aa66bb-cc77-48dd-99ee-0011223344ff") &&
       (await page.locator("#imageBindCount").innerText()).includes("0 / 2"));
+
+    // ================= W7e A：未绑定的缺图项目包（缺图不拦，只进 manifest.missing，全程只读） =================
+    const missingBundleStoreBefore = await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1"));
+    const missingBundleIdbBefore = await readImageCacheRecords();
+    const missingBundleErrorsBefore = errors.length;
+    const [missingBundleDownload] = await Promise.all([page.waitForEvent("download"), page.locator("#saveBundleButton").click()]);
+    const missingBundleFileName = missingBundleDownload.suggestedFilename();
+    const missingBundleBytes = fs.readFileSync(await missingBundleDownload.path());
+    await page.waitForFunction(() => (document.querySelector("#toastStack")?.textContent || "").includes("有 2 张图片未能随包"), undefined, { timeout: 5000 });
+    const missingBundleToast = await page.locator("#toastStack").innerText();
+    const missingBundleZip = parseStoredZip(missingBundleBytes);
+    const missingBundleByName = new Map(missingBundleZip.entries.map((entry) => [entry.name, entry]));
+    const missingBundleNames = missingBundleZip.entries.map((entry) => entry.name);
+    const missingProjectEntry = missingBundleByName.get("dice-reel-bundle/project.json");
+    const missingManifestEntry = missingBundleByName.get("dice-reel-bundle/manifest.json");
+    const missingProjectText = missingProjectEntry ? Buffer.from(missingProjectEntry.data).toString("utf8") : "";
+    const missingManifest = missingManifestEntry ? JSON.parse(Buffer.from(missingManifestEntry.data).toString("utf8")) : null;
+    const missingBundleStoreAfter = await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1"));
+    const missingBundleIdbAfter = await readImageCacheRecords();
+    const missingBundleCountAfter = await page.locator("#imageBindCount").innerText();
+    await ok("W7e A 0/2 未绑定仍导出缺图包：两条 missing、无 assets、文件名/toast/只读状态正确",
+      missingBundleFileName === "骰幕素材包-图片绑定自检.zip" &&
+      missingBundleZip.entries.length === 2 &&
+      JSON.stringify(missingBundleNames) === JSON.stringify(["dice-reel-bundle/project.json", "dice-reel-bundle/manifest.json"]) &&
+      missingBundleNames.every((name) => /^[\x20-\x7e]+$/.test(name) && !name.startsWith("dice-reel-bundle/assets/")) &&
+      missingBundleZip.entries.every((entry) => entry.method === 0 && entry.flags === 0) &&
+      missingManifest?.format === "dice-reel.bundle/1" &&
+      typeof missingManifest?.createdAt === "string" && !Number.isNaN(Date.parse(missingManifest.createdAt)) &&
+      missingManifest?.project?.schema === "dice-reel.project/0.1" &&
+      missingManifest?.project?.title === "图片绑定自检" &&
+      Array.isArray(missingManifest?.assets) && missingManifest.assets.length === 0 &&
+      Array.isArray(missingManifest?.missing) && missingManifest.missing.length === 2 &&
+      missingManifest.missing[0]?.id === "001" && missingManifest.missing[0]?.key === "url-pic-abc123def456" && missingManifest.missing[0]?.reason === "未绑定" &&
+      missingManifest.missing[1]?.id === "002" && missingManifest.missing[1]?.key === "55aa66bb-cc77-48dd-99ee-0011223344ff" &&
+      missingManifest.missing[1]?.reason === "未绑定" &&
+      missingBundleToast.includes("有 2 张图片未能随包") &&
+      missingBundleStoreAfter === missingBundleStoreBefore &&
+      !missingBundleStoreBefore.includes("data:image") &&
+      JSON.stringify(missingBundleIdbAfter) === JSON.stringify(missingBundleIdbBefore) &&
+      missingBundleCountAfter === "已绑定 0 / 2" &&
+      errors.length === missingBundleErrorsBefore &&
+      missingProjectText === JSON.stringify(JSON.parse(missingBundleStoreBefore), null, 2) &&
+      !missingProjectText.includes("imageData") && !missingProjectText.includes("data:image"));
     const beforeBindingCanvas = await hashCanvas();
     await page.evaluate(() => {
       window.__imageDraws = [];
@@ -698,6 +742,118 @@ try {
       reloadedBlobThumbs === 2 &&
       reloadedStoredRaw === storedBeforeReload &&
       !reloadedStoredRaw.includes("imageData") && !reloadedStoredRaw.includes("data:image") && !reloadedStoredRaw.includes("blob:"));
+
+    // ================= W7e B：成功带图项目包（W7d A 后 2/2 来自上次缓存） =================
+    // 先把两张缩略图解码完再取状态；先点 #saveButton 取 JSON 字节基准（它会 saveLocalNow 写 localStorage），
+    // 所以「导出前后只读」的比较基准必须在 #saveButton 之后取。
+    await page.waitForFunction(() => {
+      const thumbs = [...document.querySelectorAll('#imageBindList img[src^="blob:"]')];
+      return thumbs.length === 2 && thumbs.every((img) => img.complete && img.naturalWidth > 0);
+    }, undefined, { timeout: 5000 });
+    await page.waitForTimeout(200);
+    const [w7eSaveDownload] = await Promise.all([page.waitForEvent("download"), page.click("#saveButton")]);
+    const w7eJsonBytes = fs.readFileSync(await w7eSaveDownload.path());
+    const w7eBefore = {
+      stored: await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1")),
+      count: await page.locator("#imageBindCount").innerText(),
+      rows: await page.locator("#imageBindList .image-bind-row").allInnerTexts(),
+      thumbs: await page.locator('#imageBindList img[src^="blob:"]').count(),
+      thumbSrcs: await page.locator('#imageBindList img[src^="blob:"]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("src"))),
+      canvas: await hashCanvas(),
+      records: await readImageCacheRecords(),
+      errors: errors.length
+    };
+    const [w7eBundleDownload] = await Promise.all([page.waitForEvent("download"), page.click("#saveBundleButton")]);
+    const w7eBundleFileName = w7eBundleDownload.suggestedFilename();
+    const w7eBundleBytes = fs.readFileSync(await w7eBundleDownload.path());
+    await page.waitForFunction(() => (document.querySelector("#toastStack")?.textContent || "").includes("带图项目包导出成功"), undefined, { timeout: 5000 });
+    const w7eToast = await page.locator("#toastStack").innerText();
+    const w7eAfter = {
+      stored: await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1")),
+      count: await page.locator("#imageBindCount").innerText(),
+      rows: await page.locator("#imageBindList .image-bind-row").allInnerTexts(),
+      thumbs: await page.locator('#imageBindList img[src^="blob:"]').count(),
+      thumbSrcs: await page.locator('#imageBindList img[src^="blob:"]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("src"))),
+      canvas: await hashCanvas(),
+      records: await readImageCacheRecords(),
+      errors: errors.length
+    };
+    const w7eZip = parseStoredZip(w7eBundleBytes);
+    const w7eByName = new Map(w7eZip.entries.map((entry) => [entry.name, entry]));
+    const w7eNames = w7eZip.entries.map((entry) => entry.name);
+    const w7eExpectedNames = [
+      "dice-reel-bundle/project.json",
+      "dice-reel-bundle/manifest.json",
+      "dice-reel-bundle/assets/001-url-pic-abc123def456.png",
+      "dice-reel-bundle/assets/002-55aa66bb-cc77-48dd-99ee-0011223344ff.png"
+    ];
+    const w7eProjectEntry = w7eByName.get(w7eExpectedNames[0]);
+    const w7eManifestEntry = w7eByName.get(w7eExpectedNames[1]);
+    const w7eProjectBytes = w7eProjectEntry ? Buffer.from(w7eProjectEntry.data) : Buffer.alloc(0);
+    const w7eProjectText = w7eProjectBytes.toString("utf8");
+    const w7eProjectObject = JSON.parse(w7eProjectText);
+    const w7eManifest = w7eManifestEntry ? JSON.parse(Buffer.from(w7eManifestEntry.data).toString("utf8")) : null;
+    const w7eExpectedAssets = [
+      {
+        id: "001",
+        key: "url-pic-abc123def456",
+        path: w7eExpectedNames[2],
+        originalName: "重新绑定.png",
+        type: "image/png",
+        size: SELF_MADE_PNG.length,
+        src: importedBinding.assets[0].src
+      },
+      {
+        id: "002",
+        key: "55aa66bb-cc77-48dd-99ee-0011223344ff",
+        path: w7eExpectedNames[3],
+        originalName: "手动选图.png",
+        type: "image/png",
+        size: SELF_MADE_PNG.length,
+        src: importedBinding.assets[1].src
+      }
+    ];
+    if (process.env.W7E_SAMPLE_DIR) {
+      const sampleDir = path.resolve(process.env.W7E_SAMPLE_DIR);
+      fs.mkdirSync(sampleDir, { recursive: true });
+      fs.writeFileSync(path.join(sampleDir, "w7e-sample.zip"), w7eBundleBytes);
+      fs.writeFileSync(path.join(sampleDir, "w7e-sample-project.json"), w7eJsonBytes);
+      fs.writeFileSync(path.join(sampleDir, "w7e-sample-source.png"), SELF_MADE_PNG);
+      fs.writeFileSync(path.join(sampleDir, "w7e-sample-meta.json"), JSON.stringify({ downloadName: w7eBundleFileName, manifest: w7eManifest, names: w7eNames }, null, 2));
+    }
+    await ok("W7e B 成功带图包：project.json 与保存 JSON 逐字节相同、两条 assets/manifest 正确、localStorage/UI/画面不变",
+      w7eBundleFileName === "骰幕素材包-图片绑定自检.zip" &&
+      w7eZip.entries.length === 4 &&
+      JSON.stringify(w7eNames) === JSON.stringify(w7eExpectedNames) &&
+      new Set(w7eNames).size === 4 &&
+      w7eNames.every((name) => /^[\x20-\x7e]+$/.test(name)) &&
+      w7eZip.entries.every((entry) => entry.method === 0 && entry.flags === 0) &&
+      !!w7eProjectEntry && w7eProjectBytes.equals(w7eJsonBytes) &&
+      w7eProjectText === JSON.stringify(JSON.parse(w7eBefore.stored), null, 2) &&
+      w7eProjectObject.title === "图片绑定自检" &&
+      w7eProjectObject.assets?.length === 2 &&
+      !Object.keys(w7eProjectObject).some((key) => /imageData|binding|cache/i.test(key)) &&
+      !w7eProjectText.includes("imageData") && !w7eProjectText.includes("data:image") && !w7eProjectText.includes("blob:") &&
+      w7eManifest?.format === "dice-reel.bundle/1" &&
+      typeof w7eManifest?.createdAt === "string" && new Date(w7eManifest.createdAt).toISOString() === w7eManifest.createdAt &&
+      JSON.stringify(w7eManifest?.project) === JSON.stringify({ schema: w7eProjectObject.schema, title: "图片绑定自检" }) &&
+      JSON.stringify(w7eManifest?.assets) === JSON.stringify(w7eExpectedAssets) &&
+      JSON.stringify(w7eManifest?.missing) === "[]" &&
+      w7eManifest.assets.every((asset) => w7eByName.has(asset.path) && w7eNames.includes(asset.path)) &&
+      Buffer.from(w7eByName.get(w7eExpectedNames[2]).data).equals(SELF_MADE_PNG) &&
+      Buffer.from(w7eByName.get(w7eExpectedNames[3]).data).equals(SELF_MADE_PNG) &&
+      w7eToast.includes("带图项目包导出成功") &&
+      !w7eToast.includes("有 2 张图片未能随包") &&
+      w7eBefore.count === "已绑定 2 / 2" && w7eAfter.count === w7eBefore.count &&
+      w7eBefore.thumbs === 2 && w7eAfter.thumbs === w7eBefore.thumbs &&
+      JSON.stringify(w7eAfter.thumbSrcs) === JSON.stringify(w7eBefore.thumbSrcs) &&
+      w7eAfter.thumbSrcs.every((src) => src?.startsWith("blob:")) &&
+      JSON.stringify(w7eAfter.rows) === JSON.stringify(w7eBefore.rows) &&
+      w7eAfter.stored === w7eBefore.stored &&
+      w7eAfter.canvas === w7eBefore.canvas &&
+      JSON.stringify(w7eAfter.records) === JSON.stringify(w7eBefore.records) &&
+      w7eAfter.records.length === 2 &&
+      w7eAfter.errors === w7eBefore.errors && errors.length === w7eBefore.errors);
 
     // B：换一份把两个 src 对调的 HTML，按 key 而非 assetId 恢复（两行文件名互换）。
     const reorderedHtml = `<!doctype html>

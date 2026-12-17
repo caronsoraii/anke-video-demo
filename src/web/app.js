@@ -5,6 +5,14 @@ import { drawFrame } from "./renderer.js";
 import { extractBlocks, linearize } from "../core/html-blocks.js";
 import { imageMatchKey, matchImageNames } from "../core/image-bindings.js";
 import { validateProject } from "../core/project-validation.mjs";
+import { crc32, crc32Update, buildStoredZipParts } from "../core/zip-store.js";
+import {
+  BUNDLE_PROJECT_PATH,
+  BUNDLE_MANIFEST_PATH,
+  createBundlePlan,
+  createBundleManifest,
+  bundleDownloadName
+} from "../core/project-bundle.js";
 
 const STORAGE_KEY = "dice-reel-demo-project-v1";
 const BAD_STORAGE_KEY = "dice-reel-demo-project-v1-bad";
@@ -13,6 +21,8 @@ const IMAGE_CACHE_DB_VERSION = 1;
 const IMAGE_CACHE_STORE = "bindings";
 const IMAGE_CACHE_MAX_FILE_BYTES = 20 * 1024 * 1024;
 const IMAGE_CACHE_MAX_PROJECT_BYTES = 300 * 1024 * 1024;
+// W7e 导出：CRC 分块读文件，块大小 1 MiB；一次只保留一个块的 ArrayBuffer。
+const BUNDLE_CRC_CHUNK_BYTES = 1024 * 1024;
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const ICON = {
@@ -48,6 +58,7 @@ const state = {
   exportJobId: null,
   exportTimer: 0,
   exportBusy: false,
+  bundleBusy: false,
   imageBindings: new Map(),
   imageElements: new Map(),
   imageCache: new Map(),
@@ -1519,6 +1530,78 @@ function downloadProjectJson() {
   toast("项目文件已保存，可在文本编辑器里查看版本化的原文证据与分镜字段。", "success");
 }
 
+/* ===================== W7e 导出带图项目包（客户端 ZIP store，只读） ===================== */
+
+/**
+ * 入口第一行同步捕获 projectJson 与 plan 快照；后续异步分块读图/CRC 只用快照，不再读 state.project。
+ * 全程只读：不写 localStorage/IndexedDB、不改 state.project/imageBindings/imageElements、不发网络。
+ * 缺图/坏图只进 manifest.missing 并 toast 提醒；图片合计超过 400 MB 时在构建前拒绝。
+ */
+async function downloadProjectBundle() {
+  const projectJson = JSON.stringify(state.project, null, 2);
+  if (state.bundleBusy) return;
+  let plan;
+  let createdAt;
+  try {
+    plan = createBundlePlan({ project: state.project, bindings: state.imageBindings });
+    createdAt = new Date().toISOString();
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    toast(`导出带图项目包失败：${reason}`, "error");
+    return;
+  }
+  state.bundleBusy = true;
+  const button = $("#saveBundleButton");
+  if (button) {
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+  }
+  try {
+    // 只拿 plan 快照里捕获的 file 引用；逐块 file.slice(...).arrayBuffer() 计算 CRC32，不整图读入内存。
+    const imageEntries = [];
+    for (const item of plan.files) {
+      const file = item.file;
+      let runningCrc = 0;
+      for (let offset = 0; offset < file.size; offset += BUNDLE_CRC_CHUNK_BYTES) {
+        const chunk = await file.slice(offset, Math.min(offset + BUNDLE_CRC_CHUNK_BYTES, file.size)).arrayBuffer();
+        runningCrc = crc32Update(runningCrc, new Uint8Array(chunk));
+      }
+      imageEntries.push({ name: item.path, size: file.size, crc32: runningCrc, data: file });
+    }
+    const manifest = createBundleManifest(plan, createdAt);
+    const projectBytes = new TextEncoder().encode(projectJson);
+    const manifestBytes = new TextEncoder().encode(JSON.stringify(manifest, null, 2));
+    const zipParts = buildStoredZipParts([
+      { name: BUNDLE_PROJECT_PATH, size: projectBytes.byteLength, crc32: crc32(projectBytes), data: projectBytes },
+      { name: BUNDLE_MANIFEST_PATH, size: manifestBytes.byteLength, crc32: crc32(manifestBytes), data: manifestBytes },
+      ...imageEntries
+    ]);
+    const blob = new Blob(zipParts, { type: "application/zip" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = bundleDownloadName(plan.project.title);
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    if (plan.missing.length > 0) {
+      toast(`带图项目包已导出，有 ${plan.missing.length} 张图片未能随包（未绑定、解码失败或无本地文件）。补齐后可重新导出。`, "warn");
+    } else {
+      toast(`带图项目包导出成功：已打包 ${plan.assets.length} 张图片，可与项目 JSON 一起离线保存。`, "success");
+    }
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    toast(`导出带图项目包失败：${reason}。可尝试减少图片或确认浏览器允许下载后重试。`, "error");
+  } finally {
+    state.bundleBusy = false;
+    if (button) {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+    }
+  }
+}
+
 /* ================================ 导出 ================================ */
 
 function showExportPanel(name) {
@@ -1749,6 +1832,7 @@ function bindEvents() {
     toast("已载入原创示例《雾港夜班邮局》：2 条骰点，13 段内容。", "success");
   });
   $("#saveButton").addEventListener("click", downloadProjectJson);
+  $("#saveBundleButton").addEventListener("click", () => { void downloadProjectBundle(); });
   $("#undoButton").addEventListener("click", undo);
   $("#redoButton").addEventListener("click", redo);
 

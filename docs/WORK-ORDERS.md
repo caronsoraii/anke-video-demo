@@ -50,14 +50,14 @@
 | R2b | 自动保存失败可感知 + 图片解码失败状态 | R2a | 已完成（2026-12-17 晚，M4 通过） |
 | W4b | HTML 线性化 origin.offset 去字符串搜索（契约正确性小修） | W4R、R2b | 已完成（2026-12-17 晚，M4 通过、无必须项） |
 | W7d | 本地图片绑定持久化到 IndexedDB（素材随行前置） | W7c、R2b | 已完成（2026-12-17 晚，M4 通过） |
-| W7e | 导出带图项目包（客户端 ZIP store，零依赖） | W7d | 已展开，待派发（2026-12-17 晚） |
+| W7e | 导出带图项目包（客户端 ZIP store，零依赖） | W7d | 已完成（2026-12-17 晚，M4 通过） |
 | W8 | 链接取页（参考） | W4 | 纲要 |
 | W9 | 书签脚本（参考） | W4 | 纲要 |
 | M1 系列 | 解析器规则扩展 | 需要真实样本 | 暂缓 |
 
-2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4 → W4R → W7a → W7b → W7c → **R2a → R2b → W4b → W7d**。W4R 后 M4 同意 **取消 W5**（原「只看作者楼层」前提不成立，去噪已由 W4R 吸收）；W7a/W7b/W7c 已完成（本地图片 ID 段匹配 + 手动绑定、真图预览导出、重拆保留 src）；**W6 实测推后**（有效格式约 1%，见 ROADMAP）。**R1 真素材验收已通过（2026-12-17 晚；真实样本 17 张正文图下载到本机、自动匹配 17/17；切 3–5 楼 123.3s 导出与抽帧通过；仅骨碌碌前 12 楼样本）；用户新增后续需求：素材随行拉取 + 多站点（骨碌碌/NGA/贴吧）文本与素材支持，尚未开工。R2a 坏项目校验与事务加载已完成（2026-12-17 晚，M4 通过、无必须项）。R2b 自动保存失败可感知 + 图片解码失败状态已完成（2026-12-17 晚，M4 通过）。W4b origin.offset 去字符串搜索已完成（2026-12-17 晚，M4 通过）。W7d 本地图片绑定 IndexedDB 持久化已完成（2026-12-17 晚，M4 通过；刷新/重拆按 src key 自动恢复、来源标签、20MB/300MB 与清除入口）。下一张未派（等用户点名）。** W8/W9 在 R2 之后按需，范围按新需求重议。同一时间只跑一张。
+2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4 → W4R → W7a → W7b → W7c → **R2a → R2b → W4b → W7d → W7e**。W4R 后 M4 同意 **取消 W5**（原「只看作者楼层」前提不成立，去噪已由 W4R 吸收）；W7a/W7b/W7c 已完成（本地图片 ID 段匹配 + 手动绑定、真图预览导出、重拆保留 src）；**W6 实测推后**（有效格式约 1%，见 ROADMAP）。**R1 真素材验收已通过（2026-12-17 晚；真实样本 17 张正文图下载到本机、自动匹配 17/17；切 3–5 楼 123.3s 导出与抽帧通过；仅骨碌碌前 12 楼样本）；用户新增后续需求：素材随行拉取 + 多站点（骨碌碌/NGA/贴吧）文本与素材支持，尚未开工。R2a 坏项目校验与事务加载已完成（2026-12-17 晚，M4 通过、无必须项）。R2b 自动保存失败可感知 + 图片解码失败状态已完成（2026-12-17 晚，M4 通过）。W4b origin.offset 去字符串搜索已完成（2026-12-17 晚，M4 通过）。W7d 本地图片绑定 IndexedDB 持久化已完成（2026-12-17 晚，M4 通过；刷新/重拆按 src key 自动恢复、来源标签、20MB/300MB 与清除入口）。W7e 导出带图项目包已完成（2026-12-17 晚，M4 通过；客户端 store ZIP、project/manifest/安全 assets、缺图不拦、400MB）；素材随行导出侧闭环，W7f 导入包/远程拉取未做。下一张未派（等用户点名）。** W8/W9 在 R2 之后按需，范围按新需求重议。同一时间只跑一张。
 
-> 2026-12-17 晚最新状态请以 [docs/HANDOFF.md](HANDOFF.md) 顶部「2026-12-17 晚 W7d 本地图片绑定持久化通过（最新）」与 [docs/ROADMAP.md](ROADMAP.md) 为准：没有未关闭的 M4 必须项；R1 真素材验收已通过（骨碌碌）；R2a、R2b、W4b、W7d 已完成；多站点与完整素材随行（远程拉取/导出带图包）尚未开工。
+> 2026-12-17 晚最新状态请以 [docs/HANDOFF.md](HANDOFF.md) 顶部「2026-12-17 晚 W7e 导出带图项目包通过（最新）」与 [docs/ROADMAP.md](ROADMAP.md) 为准：没有未关闭的 M4 必须项；R1 真素材验收已通过（骨碌碌）；R2a、R2b、W4b、W7d、W7e 已完成；W7f 导入包、远程拉取与多站点尚未开工。
 
 **2026-12-17 真实样本核对（骨碌碌书 88，前 12 楼）。** 用户给出 <https://www.gululu.world/book/88>；规划方把浏览器已渲染的前 12 楼 DOM 存为 `samples/gululu-book88-floor1-12.html`（约 356 KB，只在本机，`.gitignore` 排除 `samples/`）。真实结构：楼层卡 `div[class*="ContentCard_card"][id="floorN"]`，作者 `[class*="AuthorDetails_infoWrapper"] strong`，正文 `[class*="FloorContent_richText"]`（直接子元素为 `RichTextParagraph_container` 与独立 `img`）；段内有 `RichTextParagraph_inlineCommentNumber`（评论数字）与 `RichTextParagraph_menuBtn`（菜单）。旧 `extractBlocks` 实跑：0 个 `article` → body 兜底 → 1 个楼层、author null；文本混入导航/书名/作者/日期/评论数字/`N条评论`；29 张 asset 里 12 张是头像。**因此做 W4R，已完成并通过 M4。** 另：12 层显示作者全是「王子2326」，页面作者名/头像每层相同；**M4 2026-12-17 判定取消 W5，直接做 W7a。**
 
@@ -908,6 +908,12 @@ const result = await page.evaluate(async ({ origin, html }) => {
 5. **DATA-CONTRACT**：§7 新段写 W7e bundle format/layout/manifest/safeKey/400MB/chunk CRC/store/缺图不拦/全 ASCII/W7a 普通 key 可匹配边界；明确 W7e 仅导出、不读远程、不改项目 JSON/缓存/W7b imageData；W7f 导入与远程拉取未做。
 
 **完成定义**：项目工具栏可下载真实可用 `.zip`：`project.json` 与保存 JSON 逐字同，manifest 映射+missing 正确，图片是原始字节且路径安全可解压；普通安全 key 解压后 W7a 能匹配；缺图仍出包并 toast；400MB 上限、分块 CRC、零依赖 store ZIP 正确；不写 localStorage/不改 state/不发网络；单测至少新增 4–5（覆盖 CRC/ZIP 往返/文件名安全/缺失 manifest），UI 新增 2（45/57），全四档通过；Python zipfile 交叉校验记录在案。**不做 W7f 导入、不远程拉取、不 deflate、不服务端、不目录选择器。**
+
+**实施结果与审阅记录（2026-12-17 晚）**
+- 执行方 `w7e-executor`（deepseek-flash）实现：新增 `src/core/zip-store.js`（291 行：增量 CRC32、`buildStoredZipParts/Blob`、自写 `parseStoredZip`、ASCII/路径校验）、`src/core/project-bundle.js`（158 行：safeBundleKey/FNV-1a、extension 回退、bundleDownloadName、createBundlePlan/createBundleManifest）、`tests/zip-store.test.mjs`（2 条）、`tests/project-bundle.test.mjs`（3 条）；`src/web/app.js` +84（`downloadProjectBundle` + 按钮监听）、`src/web/index.html` +1（`#saveBundleButton` 紧邻 `#saveButton`）、`scripts/check-ui.mjs` +156（W7e A/B 两条 + 可选 `W7E_SAMPLE_DIR` 留样）、`docs/DATA-CONTRACT.md` §7 W7e 契约。未改 styles，无新依赖。
+- 关键实现：`downloadProjectBundle()` 入口同步取 `projectJson`、plan、createdAt 后只读快照；1 MiB `file.slice().arrayBuffer()` 分块 feed CRC；Blob parts 直接引用原 File；`#saveButton` 原样保留；全程不调 `saveLocalNow`、不写 localStorage/IndexedDB、不改 project/bindings/elements、不发网络（只 `state.bundleBusy` + 按钮 disabled/aria-busy）。manifest 完整 path、missing 原因、创建时间、project schema/title；缺图 toast、全成功 toast、超限/读失败 catch。
+- 规划方独立验收（未提交工作树）：node --check 6 文件 0；`npm test` **50/50**（+5：CRC 已知/分块、ZIP store 往返/坏名/重名/CRC 损坏、safeKey 危险/编码/空、超长 hash/两 asset 唯一/扩展回退/W7a match、manifest 混合 missing/去重/400MiB+1 拒）；`check:ui` **45/45**（+2）；`--import` **57/57**；`--export` **22/22**（完整走完，日志 `.tmp-tests/w7e-review-export.log`）；页面 errors 0；exports/jobs 0、preview 13 tracked 不变。带 `W7E_SAMPLE_DIR` 新生成真实下载 zip 后 Python `zipfile` 独立校验：3737 B、sha256 `e1c402c4…`、`testzip() is None`、namelist 4 全 ASCII、project.json bytes==保存 JSON（1997 B sha256 `e42cad89…`）、两张 assets 各 69 B 等于 SELF_MADE_PNG、无 imageData/data:image/blob；解压到 `.tmp-tests/w7e-planner-extracted` 后 `matchImageNames` matched2/ambiguous0/unmatched0；子代理另做真 UI 解压文件夹绑定 2/2 探针。
+- **M4 复审：通过，无必须项。** 独立核了 CRC/safeKey 边界/非法条目名 8 拒/Python zipfile 5 条边界包/扩展 fallback/zip-store 字段偏移/plan 只读/入口快照/分块与只读状态。非阻塞（已记 HANDOFF）：W7f 导入外部 zip 必须对 parseStoredZip 出的每个 name 补 `validateZipEntryName`；`projectJson` 在 busy 判断前会多序列化一次无害；`createBundlePlan` 拒绝非 000–999 assetId，空 assetId 的畸形 image 节点被静默跳过（不入包/missing，边界补入 DATA-CONTRACT）；400MiB 只按 file.size 未计每条约 100B ZIP 开销；svg 白名单维持。
 
 ---
 
