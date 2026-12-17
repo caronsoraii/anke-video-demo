@@ -1387,9 +1387,9 @@ function askDiscardEdits(actionLabel) {
 function splitSource(text, fallbackTitle = null, { skipConfirm = false, imageAssets = null } = {}) {
   if (!String(text).trim()) {
     toast("原文是空的。先放入一段已有安科原文，再拆解为分镜。", "warn");
-    return;
+    return false;
   }
-  if (!skipConfirm && !askDiscardEdits("重新拆解原文")) return;
+  if (!skipConfirm && !askDiscardEdits("重新拆解原文")) return false;
   // imageAssets 为 null 表示继承当前项目素材；显式传入数组（含 []）时只用该数组。
   const sourceAssetsArg = imageAssets === null
     ? (Array.isArray(state.project.assets) ? state.project.assets : [])
@@ -1400,11 +1400,11 @@ function splitSource(text, fallbackTitle = null, { skipConfirm = false, imageAss
     project = parseSource(text, { style, fallbackTitle: fallbackTitle || state.project.title || "未命名安科" });
   } catch (error) {
     toast(`拆解时遇到问题：${error.message}`, "error");
-    return;
+    return false;
   }
   if (!project.nodes.length) {
     toast("没有拆出可上屏的段落。检查原文是否为空，或至少写一行普通文字。", "warn");
-    return;
+    return false;
   }
   const sourceAssets = new Map((Array.isArray(sourceAssetsArg) ? sourceAssetsArg : []).map((asset) => [asset.id, asset]));
   project.assets = project.nodes.filter((node) => node.kind === "image").map((node) => {
@@ -1434,7 +1434,7 @@ function splitSource(text, fallbackTitle = null, { skipConfirm = false, imageAss
     } catch {
       // loadProject 已给出失败提示；重绘失败不再向事件回调抛错。
     }
-    return;
+    return false;
   }
   const rolls = project.nodes.filter((n) => n.roll).length;
   if (project.warnings.length) {
@@ -1442,6 +1442,7 @@ function splitSource(text, fallbackTitle = null, { skipConfirm = false, imageAss
   } else {
     toast(`拆解完成：${project.nodes.length} 段内容，${rolls} 条骰点原值已锁定。`, "success");
   }
+  return true;
 }
 
 async function handleFile(file) {
@@ -1473,22 +1474,58 @@ async function handleFile(file) {
       }
       toast("这份文本不是 UTF-8，已按 GBK 读取；若出现乱码请另存为 UTF-8", "warn");
     }
+    let fallbackTitle = null;
+    let importMeta = null;
     if (isHtml) {
       if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\uFFFD]/.test(text)) {
         toast("这看起来不是文本文件；若是 UTF-16 文本请另存为 UTF-8", "warn");
         return;
       }
       const doc = new DOMParser().parseFromString(text, "text/html");
-      const { blocks, floors } = extractBlocks(doc);
-      const result = linearize(blocks, floors);
+      const extraction = extractBlocks(doc);
+      if (extraction.error) {
+        toast(extraction.error, "warn");
+        return;
+      }
+      const result = linearize(extraction.blocks, extraction.floors);
+      if (result.error) {
+        toast(result.error, "warn");
+        return;
+      }
       text = result.text;
       imageAssets = result.assets;
+      importMeta = {
+        isNga: extraction.site === "nga",
+        confirmed: extraction.confirmed === true,
+        floors: result.floors,
+        skippedCount: Array.isArray(extraction.skipped) ? extraction.skipped.length : 0,
+        collapsedContentCount: Number.isInteger(extraction.collapsedContentCount) ? extraction.collapsedContentCount : 0
+      };
+      const docTitle = (doc.title || "").trim();
+      if (docTitle.endsWith(" NGA玩家社区")) {
+        const strippedTitle = docTitle.slice(0, -" NGA玩家社区".length).trim();
+        if (strippedTitle) fallbackTitle = strippedTitle;
+      }
     }
     if (!askDiscardEdits("导入所选原文")) return;
     sourceInput.value = text;
     updateSourceCount();
-    const base = file.name.replace(/\.[^.]+$/, "");
-    splitSource(text, base || "导入的安科", { skipConfirm: true, imageAssets });
+    const base = fallbackTitle || file.name.replace(/\.[^.]+$/, "");
+    const imported = splitSource(text, base || "导入的安科", { skipConfirm: true, imageAssets });
+    if (imported && importMeta?.isNga) {
+      const floorList = importMeta.floors.map((floor) => `#${floor.index}`).join("/");
+      if (importMeta.confirmed) {
+        toast(`识别为 NGA 保存页，只导入楼主 ${importMeta.floors.length} 楼（${floorList}）`);
+      } else {
+        toast(`未能确认是 NGA，已按“仅楼主”口径导入 ${importMeta.floors.length} 楼，请核对是否漏楼`, "warn");
+      }
+      if (importMeta.skippedCount > 0) {
+        toast(`有 ${importMeta.skippedCount} 楼未能识别楼层号或正文容器，未导入`, "warn");
+      }
+      if (importMeta.collapsedContentCount > 0) {
+        toast(`有 ${importMeta.collapsedContentCount} 处折叠内容未导入`, "warn");
+      }
+    }
   } catch (error) {
     toast(`文件没有读成功：${error.message}`, "error");
   }

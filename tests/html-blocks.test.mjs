@@ -208,3 +208,51 @@ test("⑧ 无字面占位回归：普通独立图、行内图、多图 offset �
     assert.equal(result.text.slice(asset.origin.offset, asset.origin.offset + placeholder.length), placeholder);
   }
 });
+
+test("⑨ index=0 楼层合法：保留楼层并指向正确的行内与独立图占位", () => {
+  const text = "开头{{img:001}}结尾";
+  const inlineOffset = text.indexOf("{{img:001}}");
+  const result = linearize([
+    { type: "text", floor: 0, text },
+    { type: "image", floor: 0, src: "zero-inline.png", inline: true, textOffset: inlineOffset },
+    { type: "image", floor: 0, src: "zero-standalone.png", inline: false }
+  ], [{ index: 0, author: "UID:00000000" }]);
+  assert.equal(result.error, undefined);
+  assert.equal(result.floors.length, 1);
+  assert.equal(result.floors[0].index, 0);
+  assert.equal(result.floors[0].author, "UID:00000000");
+  assert.equal(result.floors[0].start, 0);
+  assert.equal(result.floors[0].end, result.text.length);
+  assert.equal(result.text, `${text}\n{{img:002}}`);
+  assert.deepEqual(result.assets.map((asset) => asset.id), ["001", "002"]);
+  assert.deepEqual(result.assets.map((asset) => asset.origin.floor), [0, 0]);
+  assert.deepEqual(result.assets.map((asset) => asset.origin.offset), [inlineOffset, text.length + 1]);
+  for (const asset of result.assets) {
+    const placeholder = `{{img:${asset.id}}}`;
+    assert.equal(result.text.slice(asset.origin.offset, asset.origin.offset + placeholder.length), placeholder);
+  }
+});
+
+test("⑩ 999 张图可线性化；1000 张图硬拒且不生成四位占位", () => {
+  const makeBlocks = (count) => Array.from({ length: count }, (_, index) => ({
+    type: "image",
+    floor: 1,
+    src: `batch-${index}.png`,
+    inline: false
+  }));
+  const floors = [{ index: 1, author: "UID:00000001" }];
+
+  const atLimit = linearize(makeBlocks(999), floors);
+  assert.equal(atLimit.error, undefined);
+  assert.equal(atLimit.assets.length, 999);
+  assert.equal(atLimit.assets[998].id, "999");
+  assert.equal(atLimit.assets[998].origin.offset, atLimit.text.indexOf("{{img:999}}"));
+  assert.equal(atLimit.text.split("\n").length, 999);
+  assert.equal(atLimit.text.includes("{{img:1000}}"), false);
+
+  const overLimit = linearize(makeBlocks(1000), floors);
+  assert.equal(overLimit.error, "图片超过 999 张，无法导入；请缩小导入范围。");
+  assert.equal(overLimit.text, "");
+  assert.deepEqual(overLimit.assets, []);
+  assert.deepEqual(overLimit.floors, []);
+});

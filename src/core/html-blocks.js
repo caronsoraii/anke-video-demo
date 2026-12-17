@@ -17,6 +17,76 @@ function isSkipped(node) {
     className.includes("RichTextParagraph_menuBtn");
 }
 
+// NGA 专用图片地址：优先已是 http(s) 的 src，其次 data-srclazy；其余（about:blank、空、data:、相对路径）跳过。
+function ngaImageSrc(img) {
+  const src = (img.getAttribute("src") || "").trim();
+  if (/^https?:\/\//i.test(src)) return src;
+  const lazy = (img.getAttribute("data-srclazy") || "").trim();
+  if (/^https?:\/\//i.test(lazy)) return lazy;
+  return null;
+}
+
+// 只在 NGA 分支使用的跳过规则；骨碌碌与通用分支仍只用 isSkipped。
+function isNgaSkipped(node) {
+  if (isSkipped(node)) return true;
+  const className = node.getAttribute("class") || "";
+  if (/urltip|collapse_btn|collapse_content|goodbad|postinfob/.test(className)) return true;
+  const id = node.getAttribute("id") || "";
+  if (/^post(?:subject|attach)\d+$/.test(id)) return true;
+  if (tagName(node) === "img") {
+    if (className.includes("smile")) return true;
+    if (/display\s*:\s*none/i.test(node.getAttribute("style") || "")) return true;
+    return ngaImageSrc(node) === null;
+  }
+  return false;
+}
+
+function isNgaDomain(value) {
+  let host;
+  try {
+    host = new URL(value, "https://example.invalid/").hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  return host === "nga.cn" || host.endsWith(".nga.cn") ||
+    host === "nga.178.com" || host.endsWith(".nga.178.com");
+}
+
+// NGA 判定证据：标题含站点名，或页面的链接/资源指向 nga.cn / nga.178.com（含子域）。
+function hasNgaEvidence(doc) {
+  if (String(doc.title || "").includes("NGA玩家社区")) return true;
+  const nodes = doc.querySelectorAll("[href], [src], [data-srclazy]");
+  for (const node of nodes) {
+    for (const name of ["href", "src", "data-srclazy"]) {
+      const value = node.getAttribute(name);
+      if (value && isNgaDomain(value.trim())) return true;
+    }
+  }
+  return false;
+}
+
+// 折叠内容不计入正文，但有可见文字或有效 http(s) 图片时要让调用方提示用户。
+function hasReadableCollapseContent(element) {
+  for (const child of element.childNodes) {
+    if (child.nodeType === 3) {
+      if ((child.nodeValue || "").replace(/[\s\u200B-\u200D\uFEFF]/g, "") !== "") return true;
+    } else if (child.nodeType === 1) {
+      if (isNgaSkipped(child)) continue;
+      if (tagName(child) === "img") return true;
+      if (hasReadableCollapseContent(child)) return true;
+    }
+  }
+  return false;
+}
+
+function countCollapsedContent(container) {
+  let count = 0;
+  for (const element of container.querySelectorAll(".collapse_content")) {
+    if (hasReadableCollapseContent(element)) count += 1;
+  }
+  return count;
+}
+
 function toDimension(img, name) {
   const raw = img.getAttribute(name);
   if (raw === null) return null;
@@ -33,24 +103,35 @@ function imageInfo(img) {
   };
 }
 
+function ngaImageInfo(img) {
+  return {
+    src: ngaImageSrc(img) ?? "",
+    alt: img.getAttribute("alt") ?? "",
+    width: toDimension(img, "data-nw"),
+    height: toDimension(img, "data-nh")
+  };
+}
+
 // 收集块内文字和图片：遇到块级子元素也继续取内容，但不再让它单独成块。
-function collectParts(element, parts) {
+function collectParts(element, parts, options) {
+  const skip = options?.skip ?? isSkipped;
   for (const child of element.childNodes) {
     if (child.nodeType === 3) {
       parts.push({ text: child.nodeValue ?? "" });
     } else if (child.nodeType === 1) {
-      if (isSkipped(child)) continue;
+      if (skip(child)) continue;
       const tag = tagName(child);
       if (tag === "img") parts.push({ img: child });
       else if (tag === "br") parts.push({ br: true });
-      else collectParts(child, parts);
+      else collectParts(child, parts, options);
     }
   }
 }
 
-function emitBlock(element, floor, blocks, nextId) {
+function emitBlock(element, floor, blocks, nextId, options) {
   const parts = [];
-  collectParts(element, parts);
+  collectParts(element, parts, options);
+  const describeImage = options?.image ?? imageInfo;
   const rawText = parts.filter((part) => !part.img && !part.br).map((part) => part.text).join("");
   const hasText = fold(rawText) !== "";
   const images = parts.filter((part) => part.img);
@@ -60,7 +141,7 @@ function emitBlock(element, floor, blocks, nextId) {
     // 块内只有图片：每张图都是独立图片块，编号同样按出现顺序占用。
     for (const part of images) {
       nextId();
-      blocks.push({ type: "image", floor, ...imageInfo(part.img), inline: false });
+      blocks.push({ type: "image", floor, ...describeImage(part.img), inline: false });
     }
     return;
   }
@@ -77,7 +158,7 @@ function emitBlock(element, floor, blocks, nextId) {
       // 用折叠后的长度反推占位符在当前段内的起点；后续追加文字或折叠空白都不会移动它。
       const posInSegment = fold(segments[segmentIndex] + placeholder).length - placeholder.length;
       segments[segmentIndex] += placeholder;
-      inlineBlocks.push({ type: "image", floor, ...imageInfo(part.img), inline: true });
+      inlineBlocks.push({ type: "image", floor, ...describeImage(part.img), inline: true });
       inlinePlacements.push({ segmentIndex, posInSegment });
     } else if (part.br) {
       segments.push("");
@@ -135,6 +216,59 @@ export function extractBlocks(doc) {
     return String(sequence).padStart(3, "0");
   };
 
+  // NGA 保存页：先认 .postbox + NGA 正文特征；必须在卡片/文章分支之前，且不能吃掉通用兜底。
+  const postboxes = Array.from(doc.querySelectorAll(".postbox"));
+  const isNga = postboxes.length > 0 &&
+    (doc.querySelector(".postcontent.ubbcode") !== null || doc.querySelector('[id^="postcontentandsubject"]') !== null);
+  if (isNga) {
+    const confirmed = hasNgaEvidence(doc);
+    const ngaPosts = postboxes.map((postbox) => {
+      const floorAnchor = Array.from(postbox.querySelectorAll("a"))
+        .find((anchor) => /^#\d+$/.test(anchor.textContent.trim()));
+      const index = floorAnchor ? Number(floorAnchor.textContent.trim().slice(1)) : null;
+      const authorAnchor = postbox.querySelector("a.author");
+      const uidMatch = (authorAnchor?.getAttribute("href") || "").match(/[?&]uid=(\d+)/);
+      return {
+        postbox,
+        index,
+        author: authorAnchor ? authorAnchor.textContent.trim() : null,
+        uid: uidMatch ? uidMatch[1] : null
+      };
+    });
+    const mainPost = ngaPosts.find((post) => post.index === 0);
+    if (!mainPost || !mainPost.uid) {
+      return {
+        blocks: [],
+        floors: [],
+        error: "未找到主楼（#0），无法确认楼主，请保存含第 1 楼的页面",
+        skipped: [],
+        collapsedContentCount: 0,
+        site: "nga",
+        confirmed
+      };
+    }
+    const skipped = [];
+    let collapsedContentCount = 0;
+    ngaPosts.forEach((post) => {
+      if (post.uid !== mainPost.uid) return;
+      if (post.index === null) {
+        skipped.push({ index: null, reason: "楼层号无法识别" });
+        return;
+      }
+      // 先按楼层号精准找容器；找不到时接受同 postbox 内的第一个正文容器（容器后缀不一定等于楼层号）。
+      const container = post.postbox.querySelector(`[id="postcontentandsubject${post.index}"]`) ||
+        post.postbox.querySelector('[id^="postcontentandsubject"]');
+      if (!container) {
+        skipped.push({ index: post.index, reason: "正文容器未找到" });
+        return;
+      }
+      floors.push({ index: post.index, author: post.author });
+      collapsedContentCount += countCollapsedContent(container);
+      emitBlock(container, post.index, blocks, nextId, { skip: isNgaSkipped, image: ngaImageInfo });
+    });
+    return { blocks, floors, skipped, collapsedContentCount, site: "nga", confirmed };
+  }
+
   const cards = Array.from(doc.querySelectorAll('[class*="ContentCard_card"]')).filter((card) => /^floor\d+$/.test(card.id));
   const articles = Array.from(doc.querySelectorAll("article"));
   if (cards.length > 0) {
@@ -169,6 +303,15 @@ export function extractBlocks(doc) {
 export function linearize(blocks, floors) {
   const sourceBlocks = Array.isArray(blocks) ? blocks : [];
   const metas = Array.isArray(floors) ? floors : [];
+
+  // 占位符只有三位编号；>999 张会生成 {{img:1000}} 并被 parser 静默当叙事，必须前置硬拒。
+  let imageCount = 0;
+  sourceBlocks.forEach((block) => {
+    if (block && block.type === "image") imageCount += 1;
+  });
+  if (imageCount > 999) {
+    return { text: "", assets: [], floors: [], error: "图片超过 999 张，无法导入；请缩小导入范围。" };
+  }
 
   // 图片编号按 blocks 中的出现顺序重新编号，与 extractBlocks 写入的占位符一致。
   const imageIds = new Map();

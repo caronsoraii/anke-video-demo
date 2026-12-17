@@ -396,6 +396,257 @@ try {
       typeof w4bInline?.textOffset === "number" &&
       w4bInline.textOffset > 0 &&
       literalPlaceholderResult.result.floors[0].start + w4bInline.textOffset === w4bInlineOffset);
+
+    // W7g：NGA 保存页只取 #0 楼主 UID 的楼层；夹具全部是脱敏合成内容，不读取真实样本。
+    const NGA_LINK_URL = "https://example.test/nga-link-900001";
+    const ngaFixtureHtml = `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>合成标题 NGA玩家社区</title></head>
+<body>
+<nav>上一页 下一页</nav>
+<table class="forumbox postbox">
+  <tbody><tr>
+    <td>
+      <a href="https://bbs.example.test/nuke.php?func=ucp&amp;uid=900001" class="userlink author b nobr">UID:900001</a>
+      <a href="https://bbs.example.test/read.php?tid=1#pid1" class="small_colored_text_btn">#0</a>
+    </td>
+    <td>
+      <span id="postcontentandsubject0">
+        <h3 id="postsubject0">合成主题标题不进正文</h3>
+        <p id="postcontent0" class="postcontent ubbcode">主楼开头<span class="collapse_btn">折叠按钮甲</span><div class="collapse_btn">折叠按钮乙</div><div class="collapse_content">折叠隐藏正文</div><div class="collapse_content">   </div><span>主楼自动闭合后的后段文本。</span><br>第二行：<a href="${NGA_LINK_URL}" class="urlincontent"><span class="urltip">${NGA_LINK_URL} 此网页不属于本网站，不保证其安全性 继续访问 https:://example.test/nga-link-900001</span>${NGA_LINK_URL}</a><span class="apd">]</span><img src="about:blank" data-srclazy="https://img.example.test/nga-a.png" data-nw="200" data-nh="320" alt="合成图甲"><img src="https://img.example.test/nga-b.png" data-srclazy="https://img.example.test/nga-b-lazy.png" data-nw="640" data-nh="480" alt="合成图乙"><img class="smile_ac" src="https://img.example.test/nga-smile.png" alt="合成表情"><img src="about:blank" data-srclazy="" alt="空lazy图"><img src="data:image/png;base64,AAAA" data-nw="10" data-nh="10" alt="内联图"><img src="about:blank" style="display:none" alt="隐藏复制检查图"><img src="./local-only.png" alt="本地路径图"></p>
+        <div class="goodbad">合成点赞数不进正文</div>
+        <span class="postinfob">合成属地不进正文</span>
+        <span class="urltip">此网页不属于本网站，不保证其安全性 继续访问 https:://noise.example.test</span>
+        <span id="postattach0">合成附件列表不进正文</span>
+      </span>
+    </td>
+  </tr></tbody>
+</table>
+<table class="forumbox postbox">
+  <tbody><tr>
+    <td><a href="https://bbs.example.test/nuke.php?func=ucp&amp;uid=900002" class="userlink author b nobr">UID:900002</a><a href="#1">#1</a></td>
+    <td>
+      <span id="postcontentandsubject1"><span id="postcontent1" class="postcontent ubbcode">读者楼回复不应进正文。<img src="https://img.example.test/nga-reader.png" data-nw="100" data-nh="100" alt="读者图"></span></span>
+    </td>
+  </tr></tbody>
+</table>
+<table class="forumbox postbox">
+  <tbody><tr>
+    <td><a href="https://bbs.example.test/nuke.php?func=ucp&amp;uid=900001" class="userlink author b nobr">UID:900001</a><a href="#6">#6</a></td>
+    <td>
+      <span id="postcontentandsubject6"><span id="postcontent6" class="postcontent ubbcode">楼主后续楼正文。<img src="about:blank" data-srclazy="https://img.example.test/nga-c.png" data-nw="300" data-nh="200" alt="合成图丙"></span></span>
+    </td>
+  </tr></tbody>
+</table>
+<footer>页脚不应被抓取</footer>
+<script>const ngaFixtureNoise = 1;</script>
+</body>
+</html>`;
+    const readNgaFixture = (html) => page.evaluate(async ({ origin, html }) => {
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const mod = await import(origin + "/src/core/html-blocks.js");
+      const extraction = mod.extractBlocks(doc);
+      return { ...extraction, ...mod.linearize(extraction.blocks, extraction.floors) };
+    }, { origin, html });
+    const ngaResult = await readNgaFixture(ngaFixtureHtml);
+    const ngaNoiseWords = ["此网页不属于本网站", "不保证其安全性", "继续访问", "https:://"];
+    await ok("W7g NGA 合成页整块取到自动闭合后的后段，并跳过站点噪声且链接只留一份",
+      ngaResult.error === undefined &&
+      ngaResult.text.includes("主楼自动闭合后的后段文本。") &&
+      ngaResult.text.includes("楼主后续楼正文。") &&
+      ngaResult.text.split(NGA_LINK_URL).length - 1 === 1 &&
+      ngaNoiseWords.every((word) => !ngaResult.text.includes(word)) &&
+      ["合成主题标题不进正文", "合成点赞数不进正文", "合成属地不进正文", "合成附件列表不进正文", "折叠按钮甲", "折叠按钮乙", "折叠隐藏正文"].every((word) => !ngaResult.text.includes(word)));
+    await ok("W7g NGA 只保留 #0 楼 UID 的楼主楼层，图片取 http src/data-srclazy 与 data-nw/nh 并跳过表情/隐藏/空 lazy",
+      ngaResult.floors.map((floor) => floor.index).join("|") === "0|6" &&
+      ngaResult.floors.map((floor) => floor.author).join("|") === "UID:900001|UID:900001" &&
+      !ngaResult.text.includes("读者楼回复不应进正文") &&
+      ngaResult.assets.length === 3 &&
+      JSON.stringify(ngaResult.assets.map((asset) => asset.src)) === JSON.stringify([
+        "https://img.example.test/nga-a.png",
+        "https://img.example.test/nga-b.png",
+        "https://img.example.test/nga-c.png"
+      ]) &&
+      ngaResult.assets.map((asset) => asset.width).join("|") === "200|640|300" &&
+      ngaResult.assets.map((asset) => asset.height).join("|") === "320|480|200" &&
+      ngaResult.assets.map((asset) => asset.alt).join("|") === "合成图甲|合成图乙|合成图丙" &&
+      ngaResult.assets.map((asset) => asset.origin.floor).join("|") === "0|0|6" &&
+      ngaResult.assets.every((asset) => ngaResult.text.slice(asset.origin.offset, asset.origin.offset + 11) === `{{img:${asset.id}}}`));
+    const ngaContainerMismatchHtml = ngaFixtureHtml.replace('id="postcontentandsubject6"', 'id="postcontentandsubjectX6"');
+    const ngaContainerMismatch = await readNgaFixture(ngaContainerMismatchHtml);
+    await ok("W7g NGA 容器 id 后缀与楼层号不一致时回退 postbox 内首个正文容器，不静默丢楼",
+      ngaContainerMismatch.skipped.length === 0 &&
+      ngaContainerMismatch.floors.map((floor) => floor.index).join("|") === "0|6" &&
+      ngaContainerMismatch.text.includes("楼主后续楼正文。") &&
+      ngaContainerMismatch.assets.length === 3 &&
+      ngaContainerMismatch.assets[2].origin.floor === 6);
+    const ngaUnrecognizedHtml = ngaFixtureHtml.replace('<a href="#6">#6</a>', '<a href="#6">6</a>');
+    const ngaNoContainerHtml = ngaFixtureHtml.replace('id="postcontentandsubject6"', 'id="renamedNgaBody6"');
+    const ngaUnrecognized = await readNgaFixture(ngaUnrecognizedHtml);
+    const ngaNoContainer = await readNgaFixture(ngaNoContainerHtml);
+    const ngaCollapseImageHtml = ngaFixtureHtml.replace(
+      '<div class="collapse_content">折叠隐藏正文</div>',
+      '<div class="collapse_content"><img src="about:blank" data-srclazy="https://img.example.test/nga-collapse.png" data-nw="50" data-nh="60" alt="折叠图"></div>'
+    );
+    const ngaCollapseEmptyHtml = ngaFixtureHtml.replace(
+      '<div class="collapse_content">折叠隐藏正文</div>',
+      '<div class="collapse_content">  <br> </div>'
+    );
+    const ngaCollapseImage = await readNgaFixture(ngaCollapseImageHtml);
+    const ngaCollapseEmpty = await readNgaFixture(ngaCollapseEmptyHtml);
+    await ok("W7g 折叠内容非空计数：可读文本 1、仅有效 http(s) 图 1，空白折叠 0 且不生成 asset",
+      ngaResult.collapsedContentCount === 1 &&
+      ngaCollapseImage.collapsedContentCount === 1 &&
+      ngaCollapseEmpty.collapsedContentCount === 0 &&
+      ngaResult.assets.length === 3 &&
+      ngaCollapseImage.assets.length === 3 &&
+      !ngaCollapseImage.assets.some((asset) => asset.src.includes("nga-collapse")));
+    const ngaUnconfirmedHtml = ngaFixtureHtml.replace(
+      "<title>合成标题 NGA玩家社区</title>",
+      "<title>合成通用论坛页</title>"
+    );
+    const ngaLinkEvidenceHtml = ngaUnconfirmedHtml.replace(
+      "https://bbs.example.test/nuke.php?func=ucp&amp;uid=900001",
+      "https://bbs.nga.cn/nuke.php?func=ucp&uid=900001"
+    );
+    const ngaResourceEvidenceHtml = ngaUnconfirmedHtml.replace(
+      'src="https://img.example.test/nga-b.png"',
+      'src="https://img.nga.178.com/nga-b.png"'
+    );
+    const ngaUnconfirmed = await readNgaFixture(ngaUnconfirmedHtml);
+    const ngaLinkEvidence = await readNgaFixture(ngaLinkEvidenceHtml);
+    const ngaResourceEvidence = await readNgaFixture(ngaResourceEvidenceHtml);
+    await ok("W7g NGA 站点证据：标题、nga.cn 链接、nga.178.com 资源均可确认；无证据 confirmed=false 仍按仅楼主结构处理",
+      ngaResult.site === "nga" && ngaResult.confirmed === true &&
+      ngaUnconfirmed.site === "nga" && ngaUnconfirmed.confirmed === false &&
+      ngaUnconfirmed.floors.map((floor) => floor.index).join("|") === "0|6" &&
+      ngaUnconfirmed.assets.length === 3 &&
+      !ngaUnconfirmed.text.includes("读者楼回复不应进正文") &&
+      ngaLinkEvidence.confirmed === true &&
+      ngaLinkEvidence.floors.map((floor) => floor.index).join("|") === "0|6" &&
+      ngaResourceEvidence.confirmed === true &&
+      ngaResourceEvidence.floors.map((floor) => floor.index).join("|") === "0|6");
+    const ngaMissingHtml = `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>合成无主楼页 NGA玩家社区</title></head>
+<body>
+<table class="forumbox postbox">
+  <tbody><tr>
+    <td><a href="https://bbs.example.test/nuke.php?func=ucp&amp;uid=900003" class="userlink author b nobr">UID:900003</a><a href="#20">#20</a></td>
+    <td><span id="postcontentandsubject20"><span id="postcontent20" class="postcontent ubbcode">缺少 #0 的合成正文。</span></span></td>
+  </tr></tbody>
+</table>
+</body>
+</html>`;
+    const ngaMissing = await readNgaFixture(ngaMissingHtml);
+    const ngaContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const ngaPage = await ngaContext.newPage();
+    let ngaDialogs = 0;
+    ngaPage.on("dialog", async (dialog) => { ngaDialogs += 1; await dialog.accept(); });
+    ngaPage.on("pageerror", (error) => errors.push(error.message));
+    ngaPage.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+    await ngaPage.goto(origin + "/", { waitUntil: "networkidle" });
+    await ngaPage.waitForTimeout(500);
+    await ngaPage.locator("#fileInput").setInputFiles({
+      name: "合成NGA测试页.html",
+      mimeType: "text/html",
+      buffer: Buffer.from(ngaFixtureHtml, "utf8")
+    });
+    await ngaPage.waitForFunction(() => document.querySelector("#headerTitle")?.textContent?.trim() === "合成标题", undefined, { timeout: 5000 });
+    await ngaPage.waitForFunction(() => (document.querySelector("#toastStack")?.textContent || "").includes("识别为 NGA 保存页"), undefined, { timeout: 5000 });
+    const ngaConfirmToast = await ngaPage.locator("#toastStack").innerText();
+    const ngaTitle = await ngaPage.locator("#headerTitle").innerText();
+    await ok("W7g NGA 保存页标题只去掉一次「 NGA玩家社区」后缀",
+      ngaTitle === "合成标题" && !ngaTitle.includes("NGA玩家社区"));
+    await ok("W7g 确认 NGA 后 toast 写明只导入楼主 2 楼（#0/#6），并 warn 有 1 处折叠内容未导入",
+      ngaResult.site === "nga" &&
+      ngaResult.confirmed === true &&
+      ngaResult.skipped.length === 0 &&
+      ngaResult.collapsedContentCount === 1 &&
+      ngaConfirmToast.includes("识别为 NGA 保存页，只导入楼主 2 楼（#0/#6）") &&
+      ngaConfirmToast.includes("有 1 处折叠内容未导入") &&
+      !ngaConfirmToast.includes("未能确认是 NGA") &&
+      !ngaConfirmToast.includes("未能识别楼层号") &&
+      !ngaConfirmToast.includes("UID:900001"));
+    await ngaPage.locator('.style-switch button[data-style="collage"]').click();
+    await ngaPage.waitForTimeout(500);
+    await ngaPage.evaluate(() => { document.querySelector("#toastStack").innerHTML = ""; });
+    const ngaState = () => ngaPage.evaluate(() => ({
+      title: document.querySelector("#headerTitle").innerText,
+      source: document.querySelector("#sourceInput").value,
+      stored: localStorage.getItem("dice-reel-demo-project-v1"),
+      shots: document.querySelectorAll(".shot-card").length,
+      canvas: document.querySelector("#previewCanvas").toDataURL()
+    }));
+    const ngaBefore = await ngaState();
+    const ngaDialogsBefore = ngaDialogs;
+    await ngaPage.locator("#fileInput").setInputFiles({
+      name: "合成缺主楼.html",
+      mimeType: "text/html",
+      buffer: Buffer.from(ngaMissingHtml, "utf8")
+    });
+    await ngaPage.waitForFunction(() => (document.querySelector("#toastStack")?.textContent || "").includes("未找到主楼（#0）"), undefined, { timeout: 5000 });
+    await ngaPage.waitForTimeout(200);
+    const ngaToast = await ngaPage.locator("#toastStack").innerText();
+    const ngaAfter = await ngaState();
+    await ok("W7g 缺 #0 的 NGA 页被拒：提示未找到主楼且标题/原文/存档/画面不变、不弹确认",
+      ngaMissing.error === "未找到主楼（#0），无法确认楼主，请保存含第 1 楼的页面" &&
+      ngaMissing.blocks.length === 0 && ngaMissing.floors.length === 0 &&
+      ngaToast.includes("未找到主楼（#0）") && ngaToast.includes("请保存含第 1 楼的页面") &&
+      ngaDialogs === ngaDialogsBefore &&
+      JSON.stringify(ngaAfter) === JSON.stringify(ngaBefore));
+    await ngaPage.evaluate(() => { document.querySelector("#toastStack").innerHTML = ""; });
+    await ngaPage.locator("#fileInput").setInputFiles({
+      name: "合成楼层号异常.html",
+      mimeType: "text/html",
+      buffer: Buffer.from(ngaUnrecognizedHtml, "utf8")
+    });
+    await ngaPage.waitForFunction(() => (document.querySelector("#toastStack")?.textContent || "").includes("有 1 楼未能识别楼层号或正文容器，未导入"), undefined, { timeout: 5000 });
+    await ngaPage.waitForTimeout(350);
+    const ngaSkippedToast = await ngaPage.locator("#toastStack").innerText();
+    const ngaSkippedSource = await ngaPage.locator("#sourceInput").inputValue();
+    const ngaSkippedStored = JSON.parse(await ngaPage.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1")));
+    await ok("W7g 楼主楼号无法识别/正文容器缺失计入 skipped、不进 floors；实际导入 warn 1 楼并只收可识别楼层",
+      ngaUnrecognized.site === "nga" &&
+      ngaUnrecognized.floors.map((floor) => floor.index).join("|") === "0" &&
+      ngaUnrecognized.skipped.length === 1 &&
+      ngaUnrecognized.skipped[0].index === null &&
+      ngaUnrecognized.skipped[0].reason === "楼层号无法识别" &&
+      ngaUnrecognized.text.includes("主楼自动闭合后的后段文本。") &&
+      !ngaUnrecognized.text.includes("楼主后续楼正文。") &&
+      ngaUnrecognized.assets.length === 2 &&
+      ngaNoContainer.floors.map((floor) => floor.index).join("|") === "0" &&
+      ngaNoContainer.skipped.length === 1 &&
+      ngaNoContainer.skipped[0].index === 6 &&
+      ngaNoContainer.skipped[0].reason === "正文容器未找到" &&
+      !ngaNoContainer.text.includes("楼主后续楼正文。") &&
+      ngaSkippedToast.includes("有 1 楼未能识别楼层号或正文容器，未导入") &&
+      ngaSkippedToast.includes("识别为 NGA 保存页，只导入楼主 1 楼（#0）") &&
+      ngaSkippedSource.includes("主楼自动闭合后的后段文本。") &&
+      !ngaSkippedSource.includes("楼主后续楼正文。") &&
+      ngaSkippedStored.source?.text === ngaSkippedSource);
+    await ngaPage.evaluate(() => { document.querySelector("#toastStack").innerHTML = ""; });
+    await ngaPage.locator("#fileInput").setInputFiles({
+      name: "合成未确认站点.html",
+      mimeType: "text/html",
+      buffer: Buffer.from(ngaUnconfirmedHtml, "utf8")
+    });
+    await ngaPage.waitForFunction(() => (document.querySelector("#toastStack")?.textContent || "").includes("未能确认是 NGA"), undefined, { timeout: 5000 });
+    await ngaPage.waitForFunction(() => (document.querySelector("#sourceInput")?.value || "").includes("楼主后续楼正文。"), undefined, { timeout: 5000 });
+    await ngaPage.waitForTimeout(350);
+    const ngaUnconfirmedToast = await ngaPage.locator("#toastStack").innerText();
+    const ngaUnconfirmedSource = await ngaPage.locator("#sourceInput").inputValue();
+    const ngaUnconfirmedStored = JSON.parse(await ngaPage.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1")));
+    const ngaUnconfirmedTitle = await ngaPage.locator("#headerTitle").innerText();
+    await ngaContext.close();
+    await ok("W7g 无 NGA 证据时经 #fileInput 仍按仅楼主导入 2 楼并 warn「未能确认是 NGA…请核对是否漏楼」",
+      ngaUnconfirmedToast.includes("未能确认是 NGA，已按“仅楼主”口径导入 2 楼，请核对是否漏楼") &&
+      !ngaUnconfirmedToast.includes("识别为 NGA 保存页") &&
+      ngaUnconfirmedSource.includes("主楼自动闭合后的后段文本。") &&
+      ngaUnconfirmedSource.includes("楼主后续楼正文。") &&
+      !ngaUnconfirmedSource.includes("读者楼回复不应进正文") &&
+      ngaUnconfirmedStored.source?.text === ngaUnconfirmedSource &&
+      ngaUnconfirmedTitle === "合成未确认站点");
   }
   if (!withExport) {
     const [download] = await Promise.all([page.waitForEvent("download"), page.click("#saveButton")]);

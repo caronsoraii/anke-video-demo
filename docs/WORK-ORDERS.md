@@ -52,6 +52,8 @@
 | W7d | 本地图片绑定持久化到 IndexedDB（素材随行前置） | W7c、R2b | 已完成（2026-12-17 晚，M4 通过） |
 | W7e | 导出带图项目包（客户端 ZIP store，零依赖） | W7d | 已完成（2026-12-17 晚，M4 通过） |
 | W7f | 导入带图项目包（读取侧校验→现有 loadProject/bindImageFile） | W7e | 已完成（2026-12-17 晚，M4 通过） |
+| W7g | NGA 保存页 HTML 适配（仅楼主、文件导入、无网络） | W7f | ✅ 2026-12-17 M4 二次复审通过，已 commit/push；四档 62/62、48/48、70/70、22/22 |
+| W7p | NGA 登录态真机探针（W7h/W8 前置，无产品代码） | W7g | 进行中：专用 Chrome 已开（工作区外临时 profile），待用户手动登录；A/B/C/D 未跑 |
 | W8 | 链接取页（参考） | W4 | 纲要 |
 | W9 | 书签脚本（参考） | W4 | 纲要 |
 | M1 系列 | 解析器规则扩展 | 需要真实样本 | 暂缓 |
@@ -1023,3 +1025,162 @@ W8/W9 原为参考方案，2026-12-17 重审定为 **R2 之后按需**，不是�
 **W7a 匹配口径（已实现，见上）**：骨碌碌正文图 `src` 是 CDN URL，例 `https://image.gululu.world/old/url-pic-931e1ce0ec0a49808001ab0790ee8cf3.jpg~tplv-4e5doqvu2n-compressed:900:900:q30.webp`。basename 含 `~` 与 `:`（Windows 非法文件名字符），浏览器另存会改名，**按 src 的 basename 匹配不可行**；CDN 返回的是按模板压缩的 webp，用户另存的原图字节不同，**内容哈希去重也对不上**。W7a 已按图片 ID 段（原文件名去 `~` 与扩展名、小写）在本地文件名中做子串匹配 + 手动绑定兜底；17 张正文图 src 全唯一、全是独立图块（非 inline）。W7b 已落实会话级绑定限制：刷新/重开项目要重新绑定；导出前检查未绑定并给可读提示（禁用 `#exportStart`）。W7a 已知边界（非阻塞）：极短 key 或互为子串的 key 可能误配，真实 key 36–40 字符，概率极低。
 
 M1 解析器规则扩展（多骰并列、嵌套补骰链、批量好感骰、识别边界）暂缓：手头只有范本第 1 页的核对记录，没有可回归的样本，先不写工单。
+
+---
+
+## 2026-12-17 晚 用户新决定：NGA 三入口 + 仅楼主 + 授权远程拉图（方案已提报 M4，待审定，未派发）
+
+**状态**：2026-12-17 22:13 用户拍板：①做**链接导入**，并与**文本导入**、**文件导入**并列三种入口；②NGA **只取楼主楼层**；③**授权远程拉取正文图片**（只正文图）。用户要求先提报 M4 审。**本方案已发给新 M4 会话 `session-212a1479-8023-4f1d-b17c-12797d715285`（旧 `session-676b1282-0e8e-4bd7-bda3-ac7de96c1297` 停用；本会话 `session-6637d255-4378-4cb4-a94f-49401f67d0e3`），等回复；尚未开工。** 以下编号/拆分/顺序是提案，由 M4 定；一次只做一张。本节的用户决定与已核对事实覆盖下方旧「W8/W9 后置」「远程拉取需用户再确认」的字样。
+
+### 真实样本与已核对事实（2026-12-17 晚只读探针；样本只在本机，不入库）
+
+- 样本：`C:\Users\tonyc\Downloads\[安科] [同人] [MYGO][新DLC更新中！]如果说CRYCHIC和平解散的话…………[超金属嘉年华！] NGA玩家社区.html` + 同名 `_files`；290,427 字节，GBK（GB18030 可解码）。tid=39582158 第 1 页（页面显示共 1576 页），#0–#19 共 20 楼；楼主 UID 62428443 的楼层 **#0、#6、#10、#15**（4 楼），其余 16 楼读者回复。全页 **15 条** `[D100=76]` 式骰点，全在楼主楼层，现有 `parseSource` 能识别。
+- 现状：`extractBlocks` 无 NGA 分支 → body 兜底：1 floor（author null）、142 blocks（1 text + 141 image）、8513 字，混入导航/UID/日期/16 条读者回复/附件页脚；141 assets=75 本地 `_files` 图标/表情 + 61 about:blank copyChk + 5 data:。喂 `parseSource` 也能出 220 节点/0 warning，但内容是噪声，**不可直接用**。
+- NGA 结构：`.postbox`；作者 `a.author` 的 href 含 `uid=…`；楼层号是 `a` 文本 `#N`；正文容器 `#postcontentandsubjectN`；正文元素 `#postcontentN.postcontent.ubbcode`。**`#postcontent0` 是 `<p>`，浏览器遇到内部 `<div class="collapse_btn">` 会自动闭合**（DOM 中仅 569 字；容器去噪后约 1071 字）。要取容器并跳过 `#postsubjectN`、`.goodbad`、`.postinfob`、`.collapse_btn`、`.collapse_content`、`#postattachN`、`script/style/noscript`、`display:none` 的 copyChk img、`img.smile_ac/smile_a2` 表情。
+- 图片：正文图 `src=about:blank`，真实 URL 在 **`img[data-srclazy]`**（如 `https://img.nga.cn/attachments/mon_202411/30/lsQ19w-4kwtK1xT1kS8w-8w.png`），`data-nw/data-nh` 给宽高。全页 36 张 `data-srclazy`（仅楼主楼层 35 张，另 1 张在 #5 读者回复），唯一 URL/key 31 个（有重复）；`_files` 只有 JS/CSS + 12 PNG + 6 GIF 表情/图标，36 张正文图 basename 在 `_files` **命中 0**。
+- 探针模拟（不是实现）：仅楼主 + 容器去噪 + `<br>`→换行 + data-srclazy → 约 **3,948 字 / 247 行 / 145 节点**（56 narrative、39 dialogue、15 valueRoll、35 image）/ **0 warning**；35 个图片占位**全部独立成行**；正文无 `附件/UID:/开始登录/下一页/显示全部/原帖/collapse/回复/只看该作者/NGA玩家社区` 等噪声。全 20 楼模拟：4325 字/168 节点/36 image（含读者回复，不采用）。**这些是适配目标数值，实现后以实测为准。**
+- 网络探针：访客直接 GET `https://bbs.nga.cn/read.php?tid=39582158&page=1` → **HTTP 403**（GBK 提示页）→ 链接导入必须走用户登录态；保存页 `js_read.js` 有「只看作者」链接 **`/read.php?tid={tid}&authorid={pAid}`**（还需真实登录探针验证）。Python 直接 GET `img.nga.cn` 的一张正文图（带/不带 Referer）→ **HTTP 567** → 远程拉图能否成功必须先用真实登录态/浏览器上下文探针，不能假设可下，更不能绕过站点限制。
+- 现有 `{{img:NNN}}` 只有 **001–999**（999 张图/项目上限）。多页链接导入必须显式处理此上限（范围超限时提示缩小范围/分批，不静默截断）；本页 35 张没问题。
+
+### 草案 A（拟 W7g）：NGA 保存页 HTML 适配（文件导入；无网络）
+
+- **改哪里**：`src/core/html-blocks.js` 加 NGA 分支；`tests/` 加 NGA 夹具单测；`scripts/check-ui.mjs` 的 `--import` 加 1–2 条；`docs/DATA-CONTRACT.md` 写契约。标题若要用帖子标题，再动 `src/web/app.js` 的 HTML 分支传 fallbackTitle（可选）。
+- **规则**：按上表取 `.postbox` / UID / `#N` / `#postcontentandsubjectN`；骨碌碌 `ContentCard_card` 分支优先，article/body 兜底不动。NGA 按用户口径**默认只取楼主楼层**（首个 `.postbox` 的 `a.author` UID = 62428443）——只收 4 楼，16 条读者回复不进正文。`<br>` 换行与空白折叠沿用现有逻辑；`{{img:NNN}}` 编号沿用出现顺序。assets：`src=data-srclazy`，`width=data-nw`，`height=data-nh`，不要 about:blank / smile / 隐藏图。
+- **验收**：上述真实样本（只读）产出 4 floors（#0/#6/#10/#15）、约 3948 字、145 节点（56/39/15/35）、0 warning；35 个 image 节点与 35 个 assets、15 条骰点原值保留；无页面噪声；所有占位独立成行；旧骨碌碌/通用分支、四档基线（60/60、48/48、60/60、22/22）不变只增。合成夹具必须覆盖：`#postcontent0` 被 `<div class=collapse_btn>` 自动闭合的主楼、噪声跳过、只楼主过滤、data-srclazy 图与隐藏 copyChk 图、`<br>`。
+
+### 草案 B（拟 W7h）：NGA 正文图远程拉取（用户已授权）
+
+- **范围**：只对 NGA 导入得到的正文图 URL（`data-srclazy`，host 允许 `img.nga.cn`，重定向前后都校验）取图；不取头像/表情/其他站。沿用单张 20MB、单项目 300MB 上限。成功走现有 `bindImageFile`→解码→IndexedDB 缓存（不新造存储、不写项目 JSON/localStorage）；失败逐图可读提示、不阻断文本导入，可重试；同一 URL 去重下载。
+- **入口**：图片绑定面板加「拉取正文图片」按钮（文件导入与链接导入共用；是否链接导入后自动触发由 M4 定）。需要本地服务端代理（CORS/登录上下文），走用户 NGA 登录态；不允许做成任意 URL 代理：只白名单 host、大小/超时/内容类型/并发限制，流式读并截断，拒绝非图片与错误响应。若登录后仍 567/403，给出可读失败与本地绑定兜底，**不绕过站点限制**。
+- **验收**：先用真实登录态做一次性探针确认能取到图；本地 mock 测 200/403/567/超限/非图片/畸形 URL 全部可读处理；成功张数结果、刷新仍从缓存恢复、无 pageerror；旧回归不变。CI 不访问真实 NGA。
+
+### 草案 C（拟 W8）：三入口 + 链接导入（NGA、仅楼主）
+
+- **三种入口**：原文区以三种方式并列——**链接导入**（新按钮/对话框）、**文本导入**（现有原文 textarea + 拆解）、**文件导入**（现有 `#importButton`/`#fileInput`，改文案）；保留旧 id 与行为。文本/文件入口既有功能不回归。
+- **链接导入**：接受 NGA 帖子链接（`https://bbs.nga.cn/read.php?tid=…&page=N` 等，仅 NGA 域名）、解析 tid/page；**仅楼主**（用第 1 页主楼作者 UID 组成 `authorid` URL，或先取普通页后过滤）。支持页码范围或全部作者页，**不默认爬全站**；逐页限速（串行、间隔、可取消、进度）；页数与图片数上限（999 张/项目）先检查，超限要求缩小范围。抓完/解析完全成功才按现有 `askDiscardEdits` 流程替换；任一页失败不留半成品、不改当前项目。多页合并必须全局重编号 assets/占位、楼层号 #N 不冲突，文案与文本顺序按页。
+- **登录**：访客 403。建议本地 server 启动**可见的 Playwright 持久 profile**（本机 Chrome/Edge、独立 userDataDir，不入库）：用户首次在窗口里手动登录 NGA，之后用同一 context 的 request/cookie 抓页面；**绝不记录/上传 cookie，不存密码，不进项目 JSON/日志**；登录过期可重登；401/403 给明确提示，不绕过登录墙。是否接受此登录方式、是否需要“退出 NGA 登录”，请 M4 定。
+- **验收**：本地 mock NGA 服务/固定 HTML 夹具（合成或脱敏）覆盖单页、多页、只楼主过滤、登录失效、页码错误、中断取消、超限、多页重编号、旧回归；真实 NGA 链接导入需用用户登录态人工探针留证（不把 cookie 写入任何文件）。链接抓取复用草案 A 的提取器；远程拉图复用草案 B。
+
+### 需 M4 定（唯一最终结论请回本会话）
+
+1. 拆分/顺序/编号是否按 **W7g → W7h → W8**；是否需要合并或改名。
+2. “仅楼主”是否内置于 W7g（读首个 postbox UID 过滤）、是否还要保留全楼开关（用户口径是仅楼主）；标题取 `doc.title` 去 ` NGA玩家社区` 是否顺手做。
+3. 链接导入先用 **authorid 只看作者 URL** 是否可行；多页合并首批做还是先单页；页码范围/全部页/999 图上限怎么定。
+4. 登录方式（可见持久 Playwright profile + 用户手动登录）及安全边界是否同意；是否先做一次性真机探针确认登录页与图片可取得，再定 W7h/W8 边界。
+5. 三入口的具体 UI 取舍（新增链接导入按钮/对话框、原“导入”改“文件导入”、原文区为文本导入）。
+
+### M4 计划审阅回复（2026-12-17 晚，新会话 `session-212a1479-8023-4f1d-b17c-12797d715285`）
+
+- **结论：需修订（必须项 7 条）**。方向与多数事实核对无误；按修订口径 **W7g 可直接派发（不需再送审计划）**；**W7h / W8 暂不派**，先 **W7p 真机探针**。裁定顺序：**W7g → W7p → W7h → W8**；编号保留、不合并。
+- **必须项（M4 原文要点，W7g 按 ①②③ 与裁决执行）**：
+  1. **跳过 `.urltip`**：否则 #0 会带进「此网页不属于本网站，不保证其安全性 继续访问 取消」与 `https:://`，且 `a.urlincontent` URL 出现两次。`isSkipped` 的 NGA 分支整棵跳过 `class` 含 `urltip` 的子树；保留 `a.urlincontent` 自身文本一份（`.apd` 方括号可留）。验收断言正文不含「此网页不属于本网站」「不保证其安全性」「继续访问」「https:://」，每个 `a.urlincontent` URL 只出现一次。M4 实测跳过 urltip 后非空行仍 145、字符 3556→3329、35 图/15 骰点不变。
+  2. **楼主 UID 必须取 `#0` 楼**：不能取首个 `.postbox`（第 2 页起会把首页读者当楼主）。页面无 `#0` → 不猜、不回退全楼，提示**「未找到主楼（#0），无法确认楼主，请保存含第 1 楼的页面」**并拒绝导入。`floors[].author` 用 `a.author` 文本（本样本是 `UID:62428443`，不是昵称）；`index=0` 单测必须显式覆盖（`linearize` 的 Map 不判 falsy，安全）。
+  3. **图片 >999 硬检查**：`String(seq).padStart(3,"0")` 从第 1000 张起会变 `{{img:1000}}`，parser 只认 `{{img:(?!000)\d{3}}}` → 静默变普通叙事。W7g 与 W8 都必须 >999 拒绝并提示缩小范围，不截断、不静默丢；W8 必须在抓取阶段逐页累加、合并前就拒。**W7g 至少一条 1000 张边界单测**。
+  4. **W7p 真机探针先行（无产品代码）**：W7h/W8 不得先写产品代码。必须先实测：①登录态 GET `read.php?tid=39582158&page=1` 是否 200 且 20 个 `.postbox`；②`authorid=62428443` 是否只返回楼主楼层、`page=N` 是否生效、作者页总页数怎么读；③同一浏览器 context 取一张 `img.nga.cn` 正文图是否 200/image/*/字节数、是否需 Referer、是否触发验证码；④403/567 响应特征供 UI 文案。探针需用户在场手动登录，先告知用户并取得配合；若图取不到，W7h 改为提示手动另存 + W7a 本地绑定兜底，W8 仍可做。临时脚本 `.tmp-tests` 跑完删除。
+  5. **W7h 服务端代理安全**（`src/server.mjs` 虽仅监听 127.0.0.1，但新端点带着用户登录态，任何网页都能向其发请求）：校验 `Origin`/`Sec-Fetch-Site` 同源拒绝跨站；只开固定路径；host 白名单（图片仅 `img.nga.cn`，页面仅 `bbs.nga.cn` 及实测可用镜像域）；重定向前后都重新校验；`Cache-Control: no-store`、不落盘；cookie 不写日志/不返前端/不转发到非白名单域；流式读取 20MB 处截断断开；拒绝非 `image/*`；超时与并发（串行 1–2）；不实现任意 URL 代理。
+  6. **登录态落盘与新依赖要先取得用户同意**：可见持久 Playwright profile = 登录态落盘 + 运行时使用 `playwright-core`（注意：package.json 已有该依赖、当前由 workspace 父级 node_modules 提供，非本次新增安装；但仍须向用户说明会启动一个浏览器窗口与 profile 落盘并取得同意）。profile 放仓库外（如 `%LOCALAPPDATA%\骰幕\nga-profile`）并加 `.gitignore` 双保险；不打印/不导出 cookie，不进 JSON/日志/导出包；提供「退出并清除登录」入口（删除 profile），不做自动登出。W7p 即该窗口第一次使用。
+  7. **W8 失败不留半成品 + 多页合并**：抓取与解析全程只读（不碰 state/DOM/localStorage/IDB）；全部页抓完 + 合并 + `validateProject` 硬错为零后才走 `askDiscardEdits`→`loadProject`（R2a 事务）；任一页失败/取消/超限当前项目完全不变。多页合并：assets 与 `{{img:NNN}}` 全局连续重编号（页内顺序不变）；楼层号用 NGA 真实 `#N`（跨页不冲突，只楼主时稀疏）；`origin.offset` 相对合并后 text——把各页 blocks 合并后**重新 `linearize` 一次**，不要两套偏移相加。
+- **M4 对 5 个问题的裁决**：① W7g → **W7p（新增，探针）** → W7h → W8；W7g/W7h/W8 编号保留不合并。② “仅楼主”内置 W7g，但改为**取 `#0` 楼 UID，无 `#0` 拒绝**；不加全楼开关。标题去后缀同意顺手做：只在 `endsWith(" NGA玩家社区")` 时去尾**一次**，为空回退文件名（现有 `app.js:1490-1491` 文件名去扩展名等价；若用 doc.title 则按此）。③ authorid URL 可作 W8 首选（服务端过滤省流量噪声），但必须 W7p 实测通过；`#0` UID 过滤作兜底，两种都实现。首批范围：**单页 + 显式连续页码范围（建议硬上限 20 页）**，不做“全部作者页”（本帖 1576 页、作者占比约 20%，全爬不友好且撞 999；留后续需二次确认）。999 硬拒+提示。④ 登录方式同意“可见持久 Playwright profile + 用户手动登录”，但先按必须项 6 取得用户同意；要「退出并清除登录」入口。⑤ UI：链接导入独立按钮 + 对话框（URL、页码范围、进度、取消）；现有“导入”文案改“文件导入”，原文 textarea 标注“文本导入”；保留旧 id 与旧行为；**链接导入默认不自动拉图**，导入后提示「检测到 N 张正文图」，用户点「拉取正文图片」（W7h 按钮与文件导入共用）。
+- **非阻塞/口径更正**：全页 36 图/31 唯一 URL(key)；**仅楼主 35 图 / 30 唯一 URL(key)**（5 张重复，30 个 key 全非 null、无不同 URL 同 key 冲突）。字数不作硬验收（M4 字符统计 3329–3556 vs 我们的 3948/3690 因口径不同），以实现后实测为准。图片 src 规则写全：`src` 为 `about:blank`/空 → 用 `data-srclazy`；`src` 已 http(s) → 用 `src`；`data:`/smile/隐藏图跳过；`data-srclazy` 为空的隐藏图（每楼 1 张，共 4 张）必须跳过，不能生成空 src asset。`.collapse_content` 本样本 4 处全空 → 跳过不丢；其它帖非空时不得静默丢（计数 + toast「有 N 处折叠内容未导入」为后续非阻塞，不要求改变默认跳过；DATA-CONTRACT 写明边界）。NGA 分支判定要窄且放最前：`.postbox` 存在 + NGA 特征，写在 cards/articles 分支之前。夹具必须脱敏合成（真实 UID/标题/正文不入库）。W7h：同 URL 只下载一次、同 File 绑定多个 assetId；失败逐图可读可重试不阻断；20MB/300MB/“失败不删旧缓存”沿用。
+
+### W7g（正式工单）：NGA 保存页 HTML 适配（仅楼主、文件导入、无网络）
+
+**依据**：上节 M4 计划审阅「需修订 7 条」与裁决。**基线**：HEAD 已是 W7f（`2fd0cc1`）+ 仅 docs 的计划改动未提交；四档 `npm test` 60/60、`check:ui` 48/48、`--import` 60/60、`--export` 22/22。
+
+**目标**：让用户保存的 NGA 帖子 HTML 通过现有「文件导入」正确拆成分镜：只取楼主楼层、去掉站点噪声、把 `data-srclazy` 正文图变成 assets 元信息。**不做网络、不读 `_files`、不动骨碌碌/通用分支、不动 W7h/W8 范围**。
+
+**允许改动**：`src/core/html-blocks.js`、`src/web/app.js`、`tests/html-blocks.test.mjs`（可新建 `tests/nga-blocks.test.mjs`）、`scripts/check-ui.mjs`、`docs/DATA-CONTRACT.md`。其它文件一律不碰（尤其不改 `package.json`、`server.mjs`、导出/渲染、README/HANDOFF/ROADMAP）。
+
+**必读**：`src/core/html-blocks.js` 全文（286 行：extractBlocks/linearize/isSkipped/collectParts/emitBlock/walkFloor/imageInfo）；`src/web/app.js` 1447–1495（handleFile）；`tests/html-blocks.test.mjs` 现有 8 条线性化单测；`scripts/check-ui.mjs` 249–399（`--import` 分支，新断言追加到 W4b 段之后、保持 `--export` 仍为 22）；`docs/DATA-CONTRACT.md` §7 HTML 语义段。
+
+**实现要求**
+1. **NGA 分支识别**：`doc.querySelectorAll(".postbox")` 非空且页面含 NGA 特征（如 `.postcontent.ubbcode` / `#postcontentandsubject…`）；必须写在 cards / articles 分支**之前**，其余分支和兜底行为不动。NGA 结构：每个 `.postbox` 内楼层号取 `a` 文本 `/^#\d+$/` 的整数 N；作者 UID 取 `a.author` href 的 `uid=(\d+)`；正文容器 `#postcontentandsubjectN`。
+2. **仅楼主 / 缺主楼拒绝**：以**楼层 `#0`** 的 `a.author` UID 为楼主（不是首个 `.postbox`）。逐 `.postbox` 只保留 uid 相同者；`floors.push({ index: N, author: a.author.textContent.trim() })`（如 `UID:62428443`）。没有 `#0`（或无法从 #0 取作者）→ `extractBlocks` 返回 `error: "未找到主楼（#0），无法确认楼主，请保存含第 1 楼的页面"` 且 `blocks/floors` 为空；**不得回落 body/article 兜底**。`app.js` 的 `handleFile` 在 `extractBlocks` 后先查 `extraction.error`：`toast(err, "warn")` 后 return，不进入 `askDiscardEdits`/`splitSource`/任何 state/DOM 改动。
+3. **正文取容器整块**：每个楼主楼层的 `#postcontentandsubjectN` 克隆/遍历清洗后作为**一个文本块**交给 `emitBlock(container, N, blocks, nextId)`（不是只 `walkFloor(container)`）——`#postcontent0` 的 `<p>` 被内部 `div.collapse_btn` 自动闭合后，剩余正文是容器下的顶层 `<span>`/`<br>`，`walkFloor` 只找块级元素会漏文本。`<br>` 分段/折叠/空行、行内图 textOffset、origin.offset 语义全部沿用现有 `emitBlock`/`linearize`。示例：主楼主干 569 字 + 折叠后多个 span 都必须在结果里。
+4. **NGA 专用跳过规则（只在该分支生效）**：跳过 `class` 含 `urltip`（整棵子树）、`collapse_btn`、`collapse_content`、`goodbad`、`postinfob`，id 为 `postsubjectN` / `postattachN` 的节点，以及 `script/style/noscript` 等既有跳过；跳过 `img.smile_ac/smile_a2` 等表情、`style` 含 `display:none` 的隐藏图（copyChk）、`data-srclazy` 为空且无有效 http src 的图、`data:` 图。保留 `a.urlincontent` 自身文本一份；`.apd` 方括号可留。不得改变骨碌碌/generic 现有的 isSkipped 结果。跳过 `.urltip` 后正文不得含「此网页不属于本网站」「不保证其安全性」「继续访问」「https:://」；每个 `a.urlincontent` URL 只出现一次（原始文本里可能两次）。
+5. **图片元信息**：`src` 已是 `http(s)://` → 用 `src`；否则若 `data-srclazy` 是 `http(s)://` → 用它；其它（about:blank/空/data:/本地相对）→ 该图跳过。宽高取 `data-nw` / `data-nh`（数值），alt 照旧。每张保留图按正文出现顺序进入 `assets`，`{{img:NNN}}`/id/offset 由现有线性化机制生成（本样本 35 张；全页 36 含 1 张读者楼不取）。全页唯一 key 31，仅楼主 35 图→**30 个唯一 URL/key**（5 张重复；同 URL 保留各自 image 节点与 assets 行，不合并 id）。跳过图不占编号。
+6. **999 图硬检查**：`linearize` 前数 `sourceBlocks` 的 image 数，>999 → 返回 `{ text: "", assets: [], floors: [], error: "图片超过 999 张，无法导入；请缩小导入范围。" }`（文案含 999/缩小范围即可），不得生成 `{{img:1000}}`；999 整应成功。`app.js` handleFile 对 `linearize` 的 `error` 同样 toast("warn") + return（在 `askDiscardEdits` 前）。`tests/html-blocks.test.mjs` 加显式边界单测（999 成功、1000 返回 error 且 assets 空/text 空）。另加 index=0 显式单测（`loadFloor` 保留、`{{img:001}}` offset 指向正确）。
+7. **标题去后缀（小改）**：`handleFile` 中 HTML 分支取 `doc.title.trim()`：若 `endsWith(" NGA玩家社区")` 则去掉该后缀一次并 trim，非空则作为 `splitSource` 的 fallbackTitle；否则仍用现有文件名去扩展名规则（为空回退 `"导入的安科"`）。只去一次、不全局 replace。`2026-12-17` 前的现行为与 ID 全部保留。
+8. **文档契约**：`docs/DATA-CONTRACT.md` §7 写 NGA 分支：识别、`#0` 取楼主/无 #0 拒绝、楼层 index=0 合法、容器整块、噪声清单含 `urltip`、`data-srclazy`/`data-nw/nh` 的 src 优先规则、999 上限错误、仅楼主不做全楼开关；注明已知边界：`.collapse_content` 非空时当前跳过且不计数提示（非阻塞待办）。不改其它站点语义。
+
+**验收（全部实跑；临时脚本只用 `.tmp-tests` 且不得入库）**
+1. `node --check src/core/html-blocks.js src/web/app.js scripts/check-ui.mjs tests/html-blocks.test.mjs`（或新建测试文件）= 0。
+2. `npm test` **62/62**（新增 2 条单测：index=0 显式；999/1000 边界整测；如实际新增条数不同须报真数）。
+3. `node scripts/check-ui.mjs --import` **64/64**（新增 4 条断言，建议下列 4 类；名字可微调但须涵盖）：
+   - 合成 NGA 夹具（脱敏、非真实 UID/标题/正文）：主楼 `p#postcontent0` 内嵌入 `div.collapse_btn` 使其自动闭合，容器后段 span 的正文必须被取到；`urltip`/collapse/goodbad/postinfob/隐藏 copyChk/表情/附件 均不进文字；`此网页不属于本网站`/`不保证其安全性`/`继续访问`/`https:://` 不出现；`a.urlincontent` URL 只出现一次。
+   - 仅楼主：合成页含 `#0`（楼主 UID）与不同 UID 的读者楼 + 楼主后续楼（如 #6）；floors 只含 [0,6]（或含 #N 真实号）、author 为 `UID:...` 文本；正文不含读者回复；assets 来自 `data-srclazy`，宽高=data-nw/nh，`origin.floor` 正确；隐藏/空 lazy/smile 不生成 asset。
+   - 无 `#0` 的合成 NGA 页经真实 `#fileInput` 导入：toast 含「未找到主楼（#0）」；当前标题/`#sourceInput`/状态不变、无 dialog（如可行，至少 `extractBlocks` 返回 error 且 blocks/floors 空）。
+   - 标题：合成 NGA 页 `<title>合成标题 NGA玩家社区</title>` 经 `#fileInput` 导入后 `#headerTitle` 为 `合成标题`（去后缀一次）；不构成真实标题泄漏。
+4. `npm run check:ui` **48/48**（不改计数）、`npm run check:export` **22/22**（必须实跑，因为改了共用 check-ui 脚本）；console/pageerror 0；`git status` 只允许文件。
+5. **真实 NGA 样本（只读，不入库）**：用本机用户存档经浏览器 DOMParser + 新代码实测，报告实际值：应为 4 floors（index 0/6/10/15，author `UID:62428443`）、35 assets、parseSource 145 节点（56 narrative/39 dialogue/15 valueRoll/35 image）、0 warning、无噪声词、35 个占位均独立成行；`assets[0].origin.floor===0`、src 全 `https://img.nga.cn/...`、宽高为 200/320 等 data-nw/nh 值；不复制样本进入仓库。字数因空白口径不同只报实测，不作为硬阈值（等价整块模拟：`text.length` 3690）。
+6. 头档上界与错误：`linearize` 1000 图返回 error；999 成功；缺 #0 error。旧 `html-blocks` 全部单测仍过。
+
+**完成定义**：用户把 NGA 保存页 HTML 经「文件导入」选入后，只出现 4 个楼层/35 图/15 骰点的楼主正文（无导航/UID/日期/读者回复/urltip/折叠按钮），图片元数据含 data-srclazy 与宽高；缺 #0 页面被拒且当前项目完全不变；>999 图硬拒不静默；标题去一次站点后缀；四档为 62/62、48/48、64/64、22/22；无远程请求、无新依赖、未改 W7h/W8 代码。非阻塞（不在本单）：`.collapse_content` 非空计数 toast、全楼开关、其他站点、W7p/W7h/W8。
+
+**实现 / 自检回执（2026-12-17 晚）**：`w7g-executor` 已完成并回固定 5 行；主会话独立复跑四档 **62/62、48/48、64/64、22/22**，真实样本只读复核 4 floors（0/6/10/15）/ text.length 3690 / 非空行 145 / parseSource 145（56 narrative、39 dialogue、15 valueRoll、35 image）/ 35 assets / 30 唯一 key（null 0）/ 0 warning；实现文件 `src/core/html-blocks.js`、`src/web/app.js`、`tests/html-blocks.test.mjs`、`scripts/check-ui.mjs`、`docs/DATA-CONTRACT.md`。**已送 M4 实现复审**（`message_id ac1f1b1e-f7a0-4541-b1d2-c3110048f37d`），等唯一最终结论；**未 commit / 未 push**。
+
+### 2026-12-17 22:31 用户经 M4 授权：登录改“CDP 附加骰幕专用浏览器”（覆盖上文的 Playwright 持久 profile 提案；W7p 按此执行）
+
+- **用户 22:31 指令（经 M4 会话转述）**：“暂时这样推进吧”＝同意 **W7g → W7p → W7h → W8** 顺序、同意 W7p 需要他在场手动登录；登录态改为“跳转浏览器读取用户已有的 NGA / 贴吧 / 骨碌碌 登录状态”，然后“还是正常的导入链接”；“你要是有更好的按你的来”；“继续推进”。M4 已代表用户选定更安全的 CDP 方案，主会话按此执行。
+- **主方案：CDP 附加“骰幕专用浏览器”**。用系统已装 Chrome/Edge，启动参数 `--remote-debugging-port=9333 --user-data-dir=%LOCALAPPDATA%\骰幕\nga-browser-profile`（仓库外专用目录；窗口可见；端口只绑 127.0.0.1）；首次用户在该窗口手动登录一次（三站通用，本轮只 NGA）。程序用 `playwright-core` 的 `chromium.connectOverCDP("http://127.0.0.1:9333")` 附加已有 context，只开后台标签或 `context.request.get` 取数据。登录态留在用户自己的浏览器进程里；不复制/不导出/不读默认浏览器 cookie 库。只有主方案实测不通才考虑回退可见 `launchPersistentContext`（回退也需 M4 同意），W7p 只做主方案。
+- **明确否决**：读 `%LOCALAPPDATA%\Google\Chrome\User Data\Default\Network\Cookies` 等默认 profile cookie 数据库；让用户导出 cookies.txt 再导入；自动填充账号密码；`context.cookies()`/`storageState()` 写文件或日志；打印请求头 Cookie/Authorization。
+- **范围**：方案站点无关（NGA/贴吧/骨碌碌同样机制），但本轮 W7p/W8 只做 NGA；贴吧、骨碌碌链接导入不在首批范围。
+- **依赖核实（回答 M4 上轮必须项 6）**：`playwright-core` 在项目 `package.json` 的 **`dependencies`**（`^1.65.1`，不是 devDependencies）；项目首次提交 `e8067a2`（2026-12-17 00:42）即已声明；项目内无 `package-lock.json`，workspace 父级 `D:\DSworkspace\package-lock.json` 与 `node_modules` 已有 1.65.1（约 13.3MB，文件时间 2026-11-28 23:49），此前 check-ui 长期使用；**不是本次新装，不需要改 package.json/安装新包**。W7p 临时探针可用现有依赖；不向默认浏览器 profile 写任何东西。
+
+### W7p（正式探针工单，无产品代码）：NGA 登录态真机探针
+
+**状态**：待执行；用户已同意顺序与配合手动登录。**先告知用户：“现在需要你手动登录一次”**，再启动专用浏览器。无产品代码；临时脚本与留证只放 `D:\DSworkspace\.tmp-tests\`，跑完删除脚本与 HTML/图片字节，只保留脱敏 `w7p-result.json`（可留用）。
+
+**目标**：用用户浏览器登录态实测 4 个未证实前提，产出“能做/不能做”的判据，供 W7h/W8 定方案。
+
+**硬红线**：
+- 不改任何产品文件（含 `src/`、`scripts/`、`tests/`、`docs/`），**尤其不改 `src/server.mjs`**；不新增 npm 依赖；不把真实页面 HTML/图片字节/cookie 写入仓库。
+- 只读 NGA：不发帖/回复/点赞/收藏/签到/改资料。
+- 不调用 `context.cookies()`/`context.storageState()` 写文件或日志；不打印请求头的 Cookie/Authorization；留证不得含 cookie、正文全文、账号信息。
+- 不绕过验证码/风控：遇风控立即停止并记录，不重试轰炸；页面请求串行、间隔 ≥1 秒；图片并发 ≤2。
+- 不碰用户默认浏览器 profile 目录，只用专用 `--user-data-dir`。
+
+**步骤/判据（M4 原文口径）**：
+1. 启动专用浏览器（可见窗口），请用户手动登录 NGA；**用户确认登录完成后再继续**。
+2. **探针 A（普通页）**：`context.request.get("https://bbs.nga.cn/read.php?tid=39582158&page=1", { headers: { Referer: "https://bbs.nga.cn/" } })`。记录 status、content-type、字节数、`.postbox` 数、楼层号列表、UID 62428443 的楼层列表、`img[data-srclazy]` 数。**判据：200 且 postbox=20、楼主 4 楼 #0/#6/#10/#15、srclazy=36 → 通过。**
+3. **探针 B（只看作者 URL）**：`read.php?tid=39582158&authorid=62428443`，再试 `&page=2`。记录 status、postbox 数、楼层号列表、是否只含该 UID、总页数怎么读、page=2 行为。**判据：只返回楼主楼层且 page 参数生效（或明确只有 1 页且不报错）→ 通过；403/空/混入他人楼层 → authorid 不可用，W8 回退客户端过滤。**
+4. **探针 C（图片，最关键）**：从探针 A 的 `data-srclazy` 取 3 张不同 URL（至少含 1 张 png、1 张 jpg），分别三种方式取：① `context.request.get(url, { headers: { Referer: 帖子页 URL } })`；② `context.request.get(url)` 不带 Referer；③ `page.goto(url)` 后读 `response.body()`。记录 status、content-type、字节数、sha256 前 16 位、能否被 `img.decode()` 解码。**判据：任一方式 200 + `image/*` + 可解码 → 通过（必须写明方式与是否需要 Referer）；三种全 403/567 → 判“远程拉图不可行”。**
+5. **探针 D（风控与边界）**：串行取第 1–3 页 + 5 张图，间隔 ≥1 秒，记录是否出现验证码/封禁/异常状态码。
+6. **留证**：`D:\DSworkspace\.tmp-tests\w7p-result.json`，字段只允许 status、content-type、字节数、sha256 前 16 位、postbox 数、楼层号列表、URL 的 host + path 末段、判据结论；不含 cookie/正文全文/图片字节/账号信息。可入库脱敏摘要（数字+结论）写 HANDOFF 与 WORK-ORDERS。
+
+**结果分支（照做，不要自行扩大）**：
+- A + C 通过 → 写 W7h 草案（服务端代理 + CDP 登录态）送 M4 审；W8 按 B 的结论选 authorid 或客户端过滤。
+- A 通过、C 不通过 → W7h 改为“提示手动另存图片 + W7a 本地绑定”兜底，不做代理；W8 仍可做（只抓文本）。
+- A 不通过 → 立即停手回报 M4，重新议方案（可能只能保留文件导入）。
+
+**W7p 完成后回报 M4**：`w7p-result.json` 的脱敏摘要 + 四条判据结论 + 第四项依赖核实结果（写数字，不贴 JSON 全文）。W7p 结束前 M4 不审 W7h/W8 的任何实现或工单；W7g 的实现复审与 W7p 结论分别送。
+
+### W7g 实现复审（2026-12-17 22:45）：退回，必须项 4 条
+
+M4 结论：**退回（必须项 4 条）**；上一轮 7 条必须项经其独立验证全部通过。新发现 3 条“静默丢内容”+1 条登录态安全。**修完送 M4 复审，M4 给唯一结论后才可 commit / push。** W7p 继续按工单跑；探针 D 取第 2、3 页时必须额外核对“容器 id 里的数字 vs 楼层号”的关系。
+
+1. **静默丢楼（必须）**：`#6` 容器 id 改成 `postcontentandsubjectX6` → floors 仍列 index 6 但零宽，text 3690→2712、assets 35→27、nodes 145→100（无提示）；把 `#6` 楼层号文本改成 `6`（无 #）→ floors 只剩 0/10/15，整楼消失。根因：`post.index === null` 直接 return；`querySelector('[id="postcontentandsubject'+index+'"]')` 找不到就跳过（第 2 页起容器 id 若是页内序号而楼层号是全帖号，会整页 0 楼）。
+   - **照做**：(a) 容器先在 postbox 内取 `[id="postcontentandsubject${index}"]`，未命中**回退** `postbox.querySelector('[id^="postcontentandsubject"]')` 的第一个，不再靠楼层号拼 id；(b) 回退后仍找不到容器、或楼层号无法解析但 `uid === 楼主 uid` 的 postbox，必须计入返回值，如 `skipped: [{ index: null, reason: "楼层号无法识别" } | { index: 6, reason: "正文容器未找到" }]`，不得静默 return；(c) `handleFile` 导入成功后按 `skipped` 用 warn toast：「有 N 楼未能识别楼层号或正文容器，未导入」（N=0 不提示）；**被跳过楼不进 floors**（零宽区间会误导）；(d) 增断言：合成夹具覆盖“容器 id 与楼层号不一致仍能取到正文”和“楼主楼无法识别时 toast 提示且不静默丢”；并留一条真实样本断言（#6 容器 id 改写后 4 楼仍全导入）。
+2. **折叠内容静默丢（必须）**：给 `#0` 第一个 `.collapse_content` 塞正文+一张 `data-srclazy` 图，结果与原样本逐字相同（无计数无提示）。**.collapse_content 非空（含可读文本或有效 http(s) 图片）必须计数**，导入后 warn toast「有 N 处折叠内容未导入」；空的不计。计数与第 1 条 `skipped` 一起返回。合成夹具已有 `折叠隐藏正文`（非空），应计 1；补断言。
+3. **站点识别静默且判定过宽（必须）**：`.postbox`+`.postcontent.ubbcode`/`[id^=postcontentandsubject]` 是 Discuz 通用类名，会把别的论坛当 NGA 静默只取 #0 作者。(a) HTML 导入成功后 toast 说明站点判定与口径：确认时「识别为 NGA 保存页，只导入楼主 N 楼（#0/#6/#10/#15）」；未确认时 warn「未能确认是 NGA，已按“仅楼主”口径导入 N 楼，请核对是否漏楼」；未命中 NGA 结构的普通网页保持现状。(b) 判定收紧：`doc.title` 含 `NGA玩家社区`，或页面存在指向 nga 域（`nga.cn` / `nga.178.com`）的链接或资源；特征不足仍可按论坛页处理但必须上述 warn。(c) `floors[].author` 是 `a.author` 文本（`UID:62428443`），不是昵称，不在 UI 当昵称展示。
+4. **W7p 登录态目录在工作区内（安全，主会话处理；优先）**：已用于探针的 `D:\DSworkspace\.tmp-tests\nga-browser-profile` 及两个 headless 测试 profile 必须删除；改到 `%LOCALAPPDATA%\骰幕\nga-browser-profile`。**已在用户登录之前删除 3 个工作区 profile 并关闭旧 Chrome（Chrome 进程 0），已创建 LOCALAPPDATA 目录；重启可见 Chrome 的提权申请两次遇监工技术失败（未执行，稍后重试）。** 探针结束必须清理 profile；派单/启动前告知用户 profile 路径与清理方式。`--no-sandbox` 只允许临时探针用，W8 产品化禁止，写进工单。探针启动前先告知用户“现在需要你手动登录一次”。
+- 非阻塞建议：`isNgaSkipped` class 子串匹配可改分词精确（不阻塞）；NGA 图在 blocks 中都是 `inline:true`，W8 多页合并沿用同口径；HANDOFF 第 3 行旧“多站点支持，未开工”顺手更新；W7h 去重下载按 URL 合并、同一 File 绑多个 assetId。
+
+### W7g 修复轮（2026-12-17，已完成并 M4 二次复审通过）
+
+**状态**：已回给 `w7g-executor` 按上述 1–3 修复并补断言；第 4 条由主会话处理（见上）。**验收预期**：`npm test` 仍 62/62（或补单测后报实际）；`--import` 原 64 → 新增至少 4 条断言并报实际；`check:ui` 48/48；`--export` 22/22。复跑真实样本并做 #6 容器 id 改写的临时断言后，把 `git status --porcelain`、`git diff --stat`、四档数字与 1–3 条验证证据发 M4 复审（与 W7p 结果分开送）。
+
+**修复轮自检（2026-12-17 23:01）**：`w7g-executor` 已回；主会话独立复跑 `node --check` 4 文件 0、`npm test` 62/62、`check:ui` 48/48、`--import` **70/70**（新增 6 条：容器 id 不一致回退、折叠文本/图/空白计数、站点证据、确认 toast、未确认 warn 仍仅楼主、skipped+toast）、`--export` 22/22。真实样本只读复验：4 floors（0/6/10/15，非零区间 0–850/850–1828/1828–2651/2651–3690）、text 3690、非空行 145、145 节点（56/39/15/35）、35 assets/30 唯一 key、0 warning，`site:"nga"`、`confirmed:true`、`skipped:[]`、`collapsedContentCount:0`。变异证据：#6 容器 id → `postcontentandsubjectX6` 仍 4 楼/3690/35 图/同区间/skipped 空；#6 楼层号文本 → `6` 后 floors 0/10/15、`skipped:[{index:null,reason:"楼层号无法识别"}]`、text 2712/100 节点/27 图/区间非零，#6 不静默；给第 1 个 `.collapse_content` 加文字 → collapsedContentCount=1、正文仍 3690/35 图（正文不混入）。已送 M4 二次复审（与 W7p 分开）；**尚未 commit/push**。
+
+**M4 二次复审结论（2026-12-17 晚，唯一最终结论）：通过。** 4 条必须项全部修复并经 M4 独立验证，可 commit / push。M4 复验：基线无回归（4 floors 0/6/10/15、区间 0–850/850–1828/1828–2651/2651–3690、3690 字、145 节点、35 assets、30 唯一 src、offset 全对、12 噪声词 0、srclazy 36 只取 35）；#6 容器 id 加后缀仍 4 楼，#6 容器 id 删除 → skipped `{index:6,reason:"正文容器未找到"}`、floors 0/10/15，#6 楼层号→`6` → skipped `{index:null,reason:"楼层号无法识别"}`；第 2 页模拟（楼层号 #30、容器 id 数字 10）→ floors `[0,6,30,15]`、3690 字、35 图、skipped=[]（回退逻辑生效）；折叠内容加正文+图 → count 1、正文仍 3690/35 图；去掉 title 与 nga 域 → confirmed=false、仍按仅楼主导入 4 楼；骨碌碌 site/confirmed/skipped/collapsed 全 undefined 未污染（12 楼/2298 字/90 节点/17 assets）；999 成功/1000 硬拒不变。M4 独立跑 `--import` 70/70，其余三档采信主会话 62/62、48/48、22/22。
+
+**W7p（M4 说明）**：接受当前临时 profile 路径 `C:\Users\tonyc\AppData\Local\Temp\dsh-bgsfz7\nga-browser-profile`（工作区外、非默认浏览器、探针结束删；不再为 `%LOCALAPPDATA%\骰幕\...` 提权）。**W8 产品化必须用稳定目录 `%LOCALAPPDATA%\骰幕\nga-browser-profile`**；`--no-sandbox` 只限临时探针，产品化禁止。探针 D 取第 2、3 页时必须实测记录“容器 id 里的数字 vs 楼层号”的真实关系（#30 模拟只证回退能兜住，不能替代真实核对）。W7h/W8 等 W7p 结果后再议。
+
+**M4 非阻塞待办**：`isNgaSkipped` 的 class 仍是子串正则（未改）；floors 按 postbox 出现顺序、不按楼层号排序（W8 多页合并沿用“出现顺序 + 区间”口径，不按 index 排序）；35 张 NGA 图仍全 `inline:true`（沿 textOffset 定位）；容器回退取每 postbox 内首个正文容器（当前每楼 1 个，多个可能取错）；HANDOFF 旧句已更新。
+
+### W7p 执行记录（2026-12-17 晚，安全项 4 的处理）
+
+- 工作区内 3 个旧 profile（`nga-browser-profile`、`nga-browser-profile-headless-new`、`nga-browser-profile-no-sandbox-headless`）**已删除**，旧 Chrome（PID 12908）**已关闭**（Chrome 进程 0）；随后已创建 `%LOCALAPPDATA%\骰幕\nga-browser-profile`（空）。
+- 从该路径启动可见 Chrome 的提权多次被监工“技术失败（未执行）”/驳回；`mcp__python` 写该目录为 PermissionError，说明实际提权未生效。`--no-sandbox` 仅临时探针用，W8 产品化禁用。
+- 为继续 W7p，实际专用 profile 改用 **DSH 会话临时区** `C:\Users\tonyc\AppData\Local\Temp\dsh-bgsfz7\nga-browser-profile`（仍在工作区外、窗口可见、普通用户临时区，非默认浏览器 profile；不碰默认 cookie 库）。可见 Chrome 已启动：`--no-sandbox --remote-debugging-address=127.0.0.1 --remote-debugging-port=9333`，9333 响应正常、页面为 NGA 首页；**等用户手动登录**。探针结束即关闭 Chrome 并删除该 profile；不在工作区留 profile。
+- 与 M4 裁决路径（`%LOCALAPPDATA%\骰幕\...`）不同之处如实记录在此；安全意图（仓库外、非默认浏览器、可清理）满足。若 M4 坚持该精确路径，需先解决提权审批。
