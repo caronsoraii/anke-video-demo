@@ -6,7 +6,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { createDemoServer } from "../src/server.mjs";
-import { parseStoredZip } from "../src/core/zip-store.js";
+import { crc32, parseStoredZip } from "../src/core/zip-store.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const withExport = process.argv.includes("--export");
@@ -81,6 +81,45 @@ async function waitForImageCache(predicate, label, timeout = 8000) {
     await page.waitForTimeout(60);
   }
   throw new Error(`等待本地图片缓存超时：${label}（当前 ${records.length} 条）`);
+}
+// W7f：回归脚本本地的 raw ZIP builder，只用来造写侧 buildStoredZip 会拒的越界条目名等坏包（不放松生产写侧）。
+function buildW7fRawZip(entries) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const entry of entries) {
+    const nameBytes = Buffer.from(entry.name, "utf8");
+    const data = Buffer.from(entry.data);
+    const crc = crc32(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc >>> 0, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBytes.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(crc >>> 0, 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(nameBytes.length, 28);
+    central.writeUInt32LE(offset, 42);
+    locals.push(local, nameBytes, data);
+    centrals.push(central, nameBytes);
+    offset += 30 + nameBytes.length + data.length;
+  }
+  const centralOffset = offset;
+  const centralSize = centrals.reduce((sum, part) => sum + part.length, 0);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralSize, 12);
+  eocd.writeUInt32LE(centralOffset, 16);
+  return Buffer.concat([...locals, ...centrals, eocd]);
 }
 const bindImageManually = async (assetId, name, buffer, mimeType = "image/png") => {
   const [chooser] = await Promise.all([
@@ -1044,6 +1083,241 @@ try {
       timingAfterReparse.includes("时序补写.png") && timingAfterReparse.includes("本次选择") && !timingAfterReparse.includes("未写入缓存") &&
       timingReloadRow.includes("已绑定") && timingReloadRow.includes("时序补写.png") && timingReloadRow.includes("来自上次缓存") &&
       timingRecordsAfterClear.length === 0);
+
+    // ================= W7f：导入带图项目包（读取侧全量校验 → 现有 loadProject / bindImageFile） =================
+    // A：W7d F 清缓存后是 0/2、IDB0；送 W7e B 的成功包（同作用域 w7eBundleBytes），两图应恢复为「本次选择」并重新落库。
+    await page.evaluate(() => { document.querySelector("#toastStack").innerHTML = ""; });
+    await page.locator("#bundleInput").setInputFiles({
+      name: "骰幕素材包-图片绑定自检.zip",
+      mimeType: "application/zip",
+      buffer: w7eBundleBytes
+    });
+    await page.waitForFunction(() => (document.querySelector("#imageBindCount")?.textContent || "") === "已绑定 2 / 2", undefined, { timeout: 8000 });
+    await page.waitForFunction(() => {
+      const rows = [...document.querySelectorAll("#imageBindList .image-bind-row")];
+      return rows.length === 2 && rows.every((row) => row.textContent.includes("本次选择") && !row.textContent.includes("来自上次缓存") && !row.textContent.includes("未写入缓存") && !row.textContent.includes("无法显示"));
+    }, undefined, { timeout: 5000 });
+    await page.waitForFunction(() => (document.querySelector("#toastStack")?.textContent || "").includes("随包导入 2 张"), undefined, { timeout: 5000 });
+    const w7fImportedToast = await page.locator("#toastStack").innerText();
+    const w7fImportedRows = await page.locator("#imageBindList .image-bind-row").allInnerTexts();
+    const w7fImportedThumbs = await page.locator('#imageBindList img[src^="blob:"]').count();
+    const w7fImportedRecords = await waitForImageCache((records) =>
+      records.length === 2 &&
+      records.some((record) => record.name === "重新绑定.png") &&
+      records.some((record) => record.name === "手动选图.png"),
+      "W7f A：成功包导入后两张图重新落库");
+    // 自动保存有 260ms 定时器；等项目 JSON 真写进 localStorage 再取快照（前一个项目是 W7d B 的重排项目）。
+    await page.waitForFunction((expectedFirstSrc) => {
+      try {
+        const stored = JSON.parse(localStorage.getItem("dice-reel-demo-project-v1") || "null");
+        return stored?.title === "图片绑定自检" && stored?.assets?.[0]?.src === expectedFirstSrc;
+      } catch {
+        return false;
+      }
+    }, w7eProjectObject.assets[0].src, { timeout: 4000 });
+    const w7fStoredAfterImport = await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1"));
+    const w7fImportedTitle = await page.locator("#headerTitle").innerText();
+    const w7fImportedErrors = errors.length;
+    await page.waitForFunction(() => {
+      const thumbs = [...document.querySelectorAll('#imageBindList img[src^="blob:"]')];
+      return thumbs.length === 2 && thumbs.every((img) => img.complete && img.naturalWidth > 0);
+    }, undefined, { timeout: 5000 });
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForFunction(() => (document.querySelector("#imageBindCount")?.textContent || "") === "已绑定 2 / 2", undefined, { timeout: 8000 });
+    await page.waitForFunction(() => {
+      const rows = [...document.querySelectorAll("#imageBindList .image-bind-row")];
+      return rows.length === 2 && rows.every((row) => row.textContent.includes("来自上次缓存") && !row.textContent.includes("无法显示"));
+    }, undefined, { timeout: 5000 });
+    await page.waitForFunction(() => {
+      const thumbs = [...document.querySelectorAll('#imageBindList img[src^="blob:"]')];
+      return thumbs.length === 2 && thumbs.every((img) => img.complete && img.naturalWidth > 0);
+    }, undefined, { timeout: 5000 });
+    await page.waitForTimeout(200);
+    const w7fReloadedRows = await page.locator("#imageBindList .image-bind-row").allInnerTexts();
+    const w7fReloadedThumbs = await page.locator('#imageBindList img[src^="blob:"]').count();
+    const w7fReloadedRecords = await readImageCacheRecords();
+    const w7fReloadedStored = await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1"));
+    // M4 复审必须项回归：本机已有同 key 缓存时再导入同一包。loadProject 先恢复 cache，随后包内逐项覆盖为 session；
+    // M 必须在 bindImageFile 循环之后数，最终 cache 为 0，toast 不能再出现「随包2 + 本机缓存2」的重复计数。
+    await page.evaluate(() => { document.querySelector("#toastStack").innerHTML = ""; });
+    await page.locator("#bundleInput").setInputFiles({
+      name: "骰幕素材包-图片绑定自检.zip",
+      mimeType: "application/zip",
+      buffer: w7eBundleBytes
+    });
+    await page.waitForFunction(() => (document.querySelector("#toastStack")?.textContent || "").includes("随包导入 2 张"), undefined, { timeout: 5000 });
+    await page.waitForFunction(() => {
+      const rows = [...document.querySelectorAll("#imageBindList .image-bind-row")];
+      return (document.querySelector("#imageBindCount")?.textContent || "") === "已绑定 2 / 2" &&
+        rows.length === 2 && rows.every((row) => row.textContent.includes("本次选择") && !row.textContent.includes("来自上次缓存"));
+    }, undefined, { timeout: 5000 });
+    const w7fCacheOverlapToast = (await page.locator("#toastStack").innerText()).replace(/\s+/g, " ");
+    await ok("W7f A 成功包导入后两图恢复为本次选择并落库；刷新后 2/2 来自上次缓存；同 key 旧缓存再导入 M=0 不重复计",
+      w7fImportedTitle === "图片绑定自检" &&
+      w7fImportedRows.length === 2 &&
+      w7fImportedRows[0].includes("重新绑定.png") && w7fImportedRows[0].includes("本次选择") &&
+      w7fImportedRows[1].includes("手动选图.png") && w7fImportedRows[1].includes("本次选择") &&
+      w7fImportedRows.every((row) => row.includes("已绑定") && !row.includes("来自上次缓存") && !row.includes("未写入缓存") && !row.includes("无法显示")) &&
+      w7fImportedThumbs === 2 &&
+      w7fImportedToast.includes("随包导入 2 张") && w7fImportedToast.includes("本机缓存恢复 0 张") && w7fImportedToast.includes("仍缺 0 张") &&
+      w7fImportedErrors === 0 && errors.length === 0 &&
+      w7fImportedRecords.length === 2 &&
+      w7fImportedRecords.some((record) => record.name === "重新绑定.png") &&
+      w7fImportedRecords.some((record) => record.name === "手动选图.png") &&
+      w7fStoredAfterImport && JSON.stringify(JSON.parse(w7fStoredAfterImport)) === JSON.stringify(w7eProjectObject) &&
+      !w7fStoredAfterImport.includes("imageData") && !w7fStoredAfterImport.includes("data:image") && !w7fStoredAfterImport.includes("blob:") &&
+      JSON.stringify(w7fReloadedRecords) === JSON.stringify(w7fImportedRecords) &&
+      w7fReloadedRecords.length === 2 &&
+      w7fReloadedRows.length === 2 &&
+      w7fReloadedRows[0].includes("重新绑定.png") && w7fReloadedRows[0].includes("来自上次缓存") && w7fReloadedRows[0].includes("已绑定") &&
+      w7fReloadedRows[1].includes("手动选图.png") && w7fReloadedRows[1].includes("来自上次缓存") && w7fReloadedRows[1].includes("已绑定") &&
+      w7fReloadedThumbs === 2 &&
+      w7fReloadedStored === w7fStoredAfterImport &&
+      w7fCacheOverlapToast.includes("随包导入 2 张") && w7fCacheOverlapToast.includes("本机缓存恢复 0 张") && w7fCacheOverlapToast.includes("仍缺 0 张") &&
+      errors.length === 0);
+
+    // B：A reload 后 2/2、IDB2 先快照；做一次真实 dirty 编辑（切换风格），再用 5 类坏包逐次硬拒。
+    const w7fSnapshot = async () => ({
+      headerTitle: await page.locator("#headerTitle").innerText(),
+      docTitle: await page.title(),
+      count: await page.locator("#imageBindCount").innerText(),
+      rows: await page.locator("#imageBindList .image-bind-row").allInnerTexts(),
+      thumbs: await page.locator('#imageBindList img[src^="blob:"]').count(),
+      thumbSrcs: await page.locator('#imageBindList img[src^="blob:"]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("src"))),
+      canvas: await hashCanvas(),
+      records: await readImageCacheRecords(),
+      stored: await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1")),
+      errors: errors.length
+    });
+    const w7fBaseline = await w7fSnapshot();
+    let w7fDialogs = 0;
+    page.on("dialog", () => { w7fDialogs += 1; });
+    let w7fDownloads = 0;
+    page.on("download", () => { w7fDownloads += 1; });
+    const w7fActiveStyle = await page.locator(".style-switch button.is-active").getAttribute("data-style");
+    const w7fDirtyStyle = w7fActiveStyle === "novel" ? "collage" : "novel";
+    await page.locator(`.style-switch button[data-style="${w7fDirtyStyle}"]`).click();
+    await page.waitForFunction((baseline) => localStorage.getItem("dice-reel-demo-project-v1") !== baseline, w7fBaseline.stored, { timeout: 3000 });
+    await page.waitForTimeout(150);
+    await page.waitForFunction(() => !document.querySelector("#undoButton").disabled, undefined, { timeout: 2000 });
+    const w7fDirty = await w7fSnapshot();
+    const w7fDirtyChanged = w7fDirty.stored !== w7fBaseline.stored && w7fDirty.canvas !== w7fBaseline.canvas;
+
+    const w7fBaseZipEntries = w7eZip.entries.map((entry) => ({ name: entry.name, data: Buffer.from(entry.data) }));
+    const w7fReplaceEntry = (entries, name, data) => entries.map((entry) => (entry.name === name ? { ...entry, data } : entry));
+    const w7fBadTraversal = buildW7fRawZip([
+      ...w7fBaseZipEntries,
+      { name: "dice-reel-bundle/assets/../../w7f-escape.txt", data: Buffer.from("escape") }
+    ]);
+    const w7fBadNoManifest = buildW7fRawZip(w7fBaseZipEntries.filter((entry) => entry.name !== "dice-reel-bundle/manifest.json"));
+    const w7fBadManifest = structuredClone(w7eManifest);
+    w7fBadManifest.assets[0].path = "dice-reel-bundle/assets/001-not-here.png";
+    const w7fBadPath = buildW7fRawZip(w7fReplaceEntry(w7fBaseZipEntries, "dice-reel-bundle/manifest.json", Buffer.from(JSON.stringify(w7fBadManifest, null, 2))));
+    const w7fBadTopProject = { ...structuredClone(w7eProjectObject), imageData: "data:image/png;base64,AAAA" };
+    const w7fBadTop = buildW7fRawZip(w7fReplaceEntry(w7fBaseZipEntries, "dice-reel-bundle/project.json", Buffer.from(JSON.stringify(w7fBadTopProject, null, 2))));
+    const w7fBadNestedProject = structuredClone(w7eProjectObject);
+    w7fBadNestedProject.meta = { ...(w7fBadNestedProject.meta || {}), imageData: { nested: true } };
+    const w7fBadNested = buildW7fRawZip(w7fReplaceEntry(w7fBaseZipEntries, "dice-reel-bundle/project.json", Buffer.from(JSON.stringify(w7fBadNestedProject, null, 2))));
+    const w7fBadAttempts = [
+      { label: "越界条目名", zip: w7fBadTraversal, keyword: "条目名" },
+      { label: "缺 manifest", zip: w7fBadNoManifest, keyword: "manifest.json" },
+      { label: "manifest.assets.path 不符", zip: w7fBadPath, keyword: ".path" },
+      { label: "顶层 project.imageData", zip: w7fBadTop, keyword: "project.imageData" },
+      { label: "嵌套 project.meta.imageData", zip: w7fBadNested, keyword: "project.meta.imageData" }
+    ];
+    const w7fAttemptResults = [];
+    for (const attempt of w7fBadAttempts) {
+      await page.evaluate(() => { document.querySelector("#toastStack").innerHTML = ""; });
+      const beforeSnapshot = await w7fSnapshot();
+      const beforeDialogs = w7fDialogs;
+      const beforeDownloads = w7fDownloads;
+      await page.locator("#bundleInput").setInputFiles({
+        name: `W7f-坏包-${attempt.label}.zip`,
+        mimeType: "application/zip",
+        buffer: attempt.zip
+      });
+      await page.waitForFunction(() => (document.querySelector("#toastStack")?.textContent || "").includes("带图项目包无法导入"), undefined, { timeout: 5000 });
+      await page.waitForTimeout(150);
+      const toastText = await page.locator("#toastStack").innerText();
+      const afterSnapshot = await w7fSnapshot();
+      w7fAttemptResults.push({
+        label: attempt.label,
+        keywordOk: toastText.includes(attempt.keyword),
+        toast: toastText.replace(/\s+/g, " ").trim().slice(0, 160),
+        unchanged: JSON.stringify(afterSnapshot) === JSON.stringify(beforeSnapshot),
+        dialogsUnchanged: w7fDialogs === beforeDialogs,
+        downloadsUnchanged: w7fDownloads === beforeDownloads
+      });
+    }
+    await page.locator("#undoButton").click();
+    await page.waitForFunction((baseline) => localStorage.getItem("dice-reel-demo-project-v1") === baseline, w7fBaseline.stored, { timeout: 4000 });
+    await page.waitForTimeout(150);
+    const w7fUndone = await w7fSnapshot();
+    const w7fUndoRestored = JSON.stringify(w7fUndone) === JSON.stringify(w7fBaseline);
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForFunction(() => (document.querySelector("#imageBindCount")?.textContent || "") === "已绑定 2 / 2", undefined, { timeout: 8000 });
+    await page.waitForFunction(() => {
+      const rows = [...document.querySelectorAll("#imageBindList .image-bind-row")];
+      return rows.length === 2 && rows.every((row) => row.textContent.includes("来自上次缓存"));
+    }, undefined, { timeout: 5000 });
+    await page.waitForFunction(() => {
+      const thumbs = [...document.querySelectorAll('#imageBindList img[src^="blob:"]')];
+      return thumbs.length === 2 && thumbs.every((img) => img.complete && img.naturalWidth > 0);
+    }, undefined, { timeout: 5000 });
+    await page.waitForTimeout(200);
+    const w7fAfterUndoReload = await w7fSnapshot();
+    await ok("W7f B 五类坏包（越界名/缺 manifest/path 不符/顶层与嵌套 imageData）硬拒：dirty 编辑后当前状态、IDB、localStorage、画面全不变，不弹确认、无下载、无报错",
+      w7fDirtyChanged &&
+      w7fBaseline.count === "已绑定 2 / 2" &&
+      w7fBaseline.thumbs === 2 && w7fBaseline.thumbSrcs.length === 2 &&
+      w7fBaseline.records.length === 2 &&
+      w7fBaseline.errors === 0 &&
+      w7fAttemptResults.length === 5 &&
+      w7fAttemptResults.every((result) => result.keywordOk && result.unchanged) &&
+      w7fAttemptResults.every((result) => result.dialogsUnchanged && result.downloadsUnchanged) &&
+      w7fDialogs === 0 &&
+      w7fUndoRestored &&
+      w7fAfterUndoReload.count === "已绑定 2 / 2" && w7fAfterUndoReload.records.length === 2 &&
+      w7fAfterUndoReload.errors === 0);
+
+    // C：B 后清缓存到 IDB0/0/2，送 W7e A 的缺图包 → 0/2、仍缺 2；可再次导出同样的缺失清单，末尾仍 0/2 IDB0。
+    await page.locator("#imageCacheClearButton").click();
+    await page.waitForFunction(() => (document.querySelector("#imageBindCount")?.textContent || "") === "已绑定 0 / 2", undefined, { timeout: 8000 });
+    await waitForImageCache((records) => records.length === 0, "W7f C：清空缓存");
+    await page.evaluate(() => { document.querySelector("#toastStack").innerHTML = ""; });
+    await page.locator("#bundleInput").setInputFiles({
+      name: "骰幕素材包-图片绑定自检-缺图.zip",
+      mimeType: "application/zip",
+      buffer: missingBundleBytes
+    });
+    await page.waitForFunction(() => (document.querySelector("#toastStack")?.textContent || "").includes("仍缺 2 张"), undefined, { timeout: 5000 });
+    await page.waitForTimeout(200);
+    const w7fMissingToast = await page.locator("#toastStack").innerText();
+    const w7fMissingTitle = await page.locator("#headerTitle").innerText();
+    const w7fMissingCount = await page.locator("#imageBindCount").innerText();
+    const w7fMissingRows = await page.locator("#imageBindList .image-bind-row").allInnerTexts();
+    const w7fMissingRecords = await readImageCacheRecords();
+    const w7fMissingStored = await page.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1"));
+    const w7fMissingErrors = errors.length;
+    const [w7fReexportDownload] = await Promise.all([page.waitForEvent("download"), page.locator("#saveBundleButton").click()]);
+    const w7fReexportBytes = fs.readFileSync(await w7fReexportDownload.path());
+    const w7fReexportZip = parseStoredZip(w7fReexportBytes);
+    const w7fReexportManifest = JSON.parse(Buffer.from(w7fReexportZip.entries.find((entry) => entry.name === "dice-reel-bundle/manifest.json").data).toString("utf8"));
+    const w7fFinalCount = await page.locator("#imageBindCount").innerText();
+    const w7fFinalRecords = await readImageCacheRecords();
+    await ok("W7f C 清缓存后缺图包可打开（0/2、仍缺 2、可再导出缺失清单），末尾仍 0/2 IDB0",
+      w7fMissingTitle === "图片绑定自检" &&
+      w7fMissingCount === "已绑定 0 / 2" &&
+      w7fMissingRows.length === 2 &&
+      w7fMissingRows.every((row) => row.includes("未绑定") && !row.includes("已绑定") && !row.includes("无法显示")) &&
+      w7fMissingToast.includes("随包导入 0 张") && w7fMissingToast.includes("本机缓存恢复 0 张") && w7fMissingToast.includes("仍缺 2 张") &&
+      w7fMissingRecords.length === 0 &&
+      w7fMissingErrors === 0 && errors.length === 0 &&
+      w7fMissingStored && JSON.stringify(JSON.parse(w7fMissingStored)) === JSON.stringify(w7eProjectObject) &&
+      w7fReexportManifest?.assets?.length === 0 && w7fReexportManifest?.missing?.length === 2 &&
+      w7fReexportManifest.missing[0]?.id === "001" && w7fReexportManifest.missing[1]?.id === "002" &&
+      w7fFinalCount === "已绑定 0 / 2" &&
+      w7fFinalRecords.length === 0);
   }
   const beforeImage = await hashCanvas();
   await page.locator("#sourceInput").fill("# 占位自检\n\n雨下了整晚。\n{{img:001}}");

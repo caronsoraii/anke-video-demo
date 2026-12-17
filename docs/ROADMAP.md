@@ -1,9 +1,9 @@
 # 制作计划（2026-12-17 重审）
 
-> 依据：公开仓库 `main`（最新见 `git log`）；W1–W4、W4R、W7a、W7b、W7c、**R2a、R2b、W4b、W7d、W7e** 已通过验收与 M4 审阅；最近官方整跑全过：`npm test` 50/50、`check:ui` 45、`--import` 57、`--export` 22（W7e 后；`mcp__python__run_code` subprocess + TEMP 指到 `D:\DSworkspace\.tmp-tests`，见 HANDOFF）。
+> 依据：公开仓库 `main`（最新见 `git log`）；W1–W4、W4R、W7a、W7b、W7c、**R2a、R2b、W4b、W7d、W7e、W7f** 已通过验收与 M4 审阅；最近官方整跑全过：`npm test` 60/60、`check:ui` 48、`--import` 60、`--export` 22（W7f 后；`mcp__python__run_code` subprocess + TEMP 指到 `D:\DSworkspace\.tmp-tests`，见 HANDOFF）。
 > 这是**近期执行计划**。旧 M1–M5 回到“长期范围池”，不再是近期排期或估算依据。
 > 2026-12-17 发给 MiniMax-M4 跨会话审定；按它“需修订”的 5 条意见修订后定稿。
-> **2026-12-17 晚**：W1–W4、W4R、W7a、W7b、W7c 已通过验收与 M4；W5 取消、W6 实测推后；**R1 真素材验收已通过**（真实样本的 17 张正文图，CDN 压缩版、本机保存不入库；自动匹配 17/17，切片 4/4，123.3s 导出抽帧通过）。**R2a 坏项目校验与事务加载已完成（M4 通过）**；**R2b 自动保存失败可感知 + 图片解码失败状态已完成（2026-12-17 晚，M4 通过）**；**W4b origin.offset 契约修正已完成（2026-12-17 晚，M4 通过，无必须项）**；**W7d 本地图片绑定 IndexedDB 持久化已完成（2026-12-17 晚，M4 通过）**；**W7e 导出带图项目包已完成（2026-12-17 晚，M4 通过）**；下一张未派。用户新提后续需求：**素材随行拉取**、**多站点（骨碌碌/NGA/贴吧文本与素材）**，见下方「后续完整流程需求（未排期）」；W7d 绑定缓存与 W7e 导出带图 ZIP 已做（素材随行导出侧闭环）；W7f 导入包与远程拉取尚未做。无未关闭 M4 必须项。完整总表见 [HANDOFF.md](HANDOFF.md) 顶部最新节。
+> **2026-12-17 晚**：W1–W4、W4R、W7a、W7b、W7c 已通过验收与 M4；W5 取消、W6 实测推后；**R1 真素材验收已通过**（真实样本的 17 张正文图，CDN 压缩版、本机保存不入库；自动匹配 17/17，切片 4/4，123.3s 导出抽帧通过）。**R2a 坏项目校验与事务加载已完成（M4 通过）**；**R2b 自动保存失败可感知 + 图片解码失败状态已完成（2026-12-17 晚，M4 通过）**；**W4b origin.offset 契约修正已完成（2026-12-17 晚，M4 通过，无必须项）**；**W7d 本地图片绑定 IndexedDB 持久化已完成（2026-12-17 晚，M4 通过）**；**W7e 导出带图项目包已完成（2026-12-17 晚，M4 通过）**；**W7f 导入带图项目包已完成（2026-12-17 晚，M4 通过）**；下一张未派。用户新提后续需求：**素材随行拉取**、**多站点（骨碌碌/NGA/贴吧文本与素材）**，见下方「后续完整流程需求（未排期）」；W7d 绑定缓存→W7e 带图 ZIP 导出→W7f 导入回载/落库已闭环；远程拉取尚未做。无未关闭 M4 必须项。完整总表见 [HANDOFF.md](HANDOFF.md) 顶部最新节。
 
 ## 总方向
 
@@ -12,8 +12,8 @@
 ## 现在到哪
 
 - **已经能用**：M0 的三栏编辑台、两套皮肤、骰点只读重演、原创样例、真实 MP4 导出与 62 秒样片。
-- **导入地基**：W1 打开项目 JSON；W2 UTF-8/GBK 文本与非文本拒绝；W3a 整行 `{{img:NNN}}` 的 image 节点；W3b 两套皮肤下的占位卡与只读右栏；W3c 001–999 编号/时间线文案/画布文案断言；W4 单文件 HTML 线性化（通用夹具 7 条）；W4R 骨碌碌读者页适配（M4 通过，真实样本前 12 楼核对）；**W7a 本地图片绑定**；**W7b 真图上屏**（预览与导出画真实图片、未绑定拦截提示、时间线文案）；**W7c 重拆保留图片 src 元信息**（M4 通过）；**R2a 坏项目校验与事务加载**（校验硬错/软警告两级、loadProject 事务回滚、坏存档启动时不恢复并另存备份；M4 通过）；**R2b 自动保存失败可感知 + 图片解码失败状态**（broken 拦导出、配额 toast/常驻错误态且成功复位；M4 通过）；**W4b origin.offset 契约修正**（独立图结构化、行内 textOffset、字面占位不再抢偏移；M4 通过）；**W7d 本地图片绑定 IndexedDB 持久化**（按 src key 缓存 File/Blob 快照，刷新/重拆自动恢复；来源标签、20MB/300MB 上限、清除入口；M4 通过）；**W7e 导出带图项目包**（客户端 store ZIP，project/manifest/安全 assets，缺图不拦进 missing+toast，400MB，普通安全 key 解压后可被 W7a 匹配；M4 通过）。
-- **还没做**：**W6 格式区间已实测推后**（扣掉骰点记号与默认正文色后有效约 1%，见下）；**R1 真素材验收已通过（2026-12-17 晚，仅骨碌碌前 12 楼；见下）**；**R2a、R2b、W4b、W7d、W7e 已完成；下一张未派**；W5 已取消；素材随行 W7e 导出带图包已完成；W7f 导入包、远程拉取尚未开工，多站点（NGA/贴吧）尚未开工；W8/W9 仍未做；旧 M1–M5 大项未完成；缺音频/BGM、长片分章、复杂骰/对抗、语义标注。
+- **导入地基**：W1 打开项目 JSON；W2 UTF-8/GBK 文本与非文本拒绝；W3a 整行 `{{img:NNN}}` 的 image 节点；W3b 两套皮肤下的占位卡与只读右栏；W3c 001–999 编号/时间线文案/画布文案断言；W4 单文件 HTML 线性化（通用夹具 7 条）；W4R 骨碌碌读者页适配（M4 通过，真实样本前 12 楼核对）；**W7a 本地图片绑定**；**W7b 真图上屏**（预览与导出画真实图片、未绑定拦截提示、时间线文案）；**W7c 重拆保留图片 src 元信息**（M4 通过）；**R2a 坏项目校验与事务加载**（校验硬错/软警告两级、loadProject 事务回滚、坏存档启动时不恢复并另存备份；M4 通过）；**R2b 自动保存失败可感知 + 图片解码失败状态**（broken 拦导出、配额 toast/常驻错误态且成功复位；M4 通过）；**W4b origin.offset 契约修正**（独立图结构化、行内 textOffset、字面占位不再抢偏移；M4 通过）；**W7d 本地图片绑定 IndexedDB 持久化**（按 src key 缓存 File/Blob 快照，刷新/重拆自动恢复；来源标签、20MB/300MB 上限、清除入口；M4 通过）；**W7e 导出带图项目包**（客户端 store ZIP，project/manifest/安全 assets，缺图不拦进 missing+toast，400MB，普通安全 key 解压后可被 W7a 匹配；M4 通过）；**W7f 导入带图项目包**（读取侧逐名安全校验/512MB/2000条+project64MiB/manifest4MiB、两阶段后 loadProject+bindImageFile、坏包不动现状、缺图+本机缓存恢复、data URL 合法放行、递归 imageData 硬拒；M4 通过）。
+- **还没做**：**W6 格式区间已实测推后**（扣掉骰点记号与默认正文色后有效约 1%，见下）；**R1 真素材验收已通过（2026-12-17 晚，仅骨碌碌前 12 楼；见下）**；**R2a、R2b、W4b、W7d、W7e、W7f 已完成；下一张未派**；W5 已取消；素材随行 W7d→W7e→W7f（导出→换机→导入→落库）已闭环；远程拉取、多站点（NGA/贴吧）尚未开工；W8/W9 仍未做；旧 M1–M5 大项未完成；缺音频/BGM、长片分章、复杂骰/对抗、语义标注。
 - **成本口径**：旧 token/人日估算已失效，不再作为预算或工期承诺。
 
 ## 真实样本到位（2026-12-17）
@@ -55,7 +55,7 @@
 
 **W8/W9 暂缓，不是永久砍掉**：链接取页、书签脚本放在 R2 之后按需再定；本轮不做承诺。2026-12-17 晚用户新提的素材随行拉取与多站点需求见下方新节，W8/W9 的范围届时一并重议。
 
-**下一步：R2a、R2b、W4b、W7d、W7e 已完成（M4 通过）；下一张未派（等用户点名），候选如 W7f 导入带图项目包（需先补读取侧 zip 条目安全校验）、远程拉取（需先向用户确认版权/隐私口径）、W6、W4 其余边界小修、W8/W9。** W7a/W7b/W7c 已通过；R1 真素材验收已过（骨碌碌）；W5 经 M4 同意取消；W6 实测后推后（见下）。
+**下一步：R2a、R2b、W4b、W7d、W7e、W7f 已完成（M4 通过）；下一张未派（等用户点名），候选如远程拉取（需先向用户确认版权/隐私口径；可把导入时自动拉图一并问）、W6、W4 其余边界小修、W8/W9。** W7a/W7b/W7c 已通过；R1 真素材验收已过（骨碌碌）；W5 经 M4 同意取消；W6 实测后推后（见下）。
 
 ### 真实样本与退出标准
 
@@ -94,6 +94,13 @@
 - **已完成（M4 通过，无必须项）**：`src/core/html-blocks.js` 的 `linearize` 不再用 `text.indexOf` 找占位符：独立图按 `linesBySlot` 行起点结构化算 offset；`emitBlock` 给 inline 图块记可选 `textOffset`（fold 长度算术，含 `<br>` 空行与首尾空段），`linearize` 优先用它、无效仅在所属文本块行内回退；孤儿 floor 仍 -1、重复 floor 仍首 slot、空楼层零宽与 `\n\n` 归前楼、text 串逐字不变。新增 `tests/html-blocks.test.mjs` 8 条、`--import` 1 条集成断言、`docs/DATA-CONTRACT.md` §7 offset 语义。**不是运行时行为变化**（origin 无消费者），是契约正确性小修；R1 真实样本 17 assets 全独立图，2298 字/12 层结果不变。
 - **验证**：`npm test` 45/45、`check:ui` 37/37、`--import` 49/49、`--export` 22/22；旧/新对比 3 个官方 HTML 夹具输出 JSON 全等；真实样本 17 个 offset 全指向真占位；M4 独立验 9 组 linearize + 8 组 br/空段 textOffset 边界全对。非阻塞（手写 blocks 缺 textOffset 且同块有同 id 字面回退边界等）已写入 WORK-ORDERS/DATA-CONTRACT。
 
+### 2026-12-17 晚 W7f 导入带图项目包通过（读取侧校验，M4 通过）
+
+- **已完成**：工具栏独立 `#openBundleButton`「打开带图项目包」+ hidden `#bundleInput`（accept .zip,application/zip）；`handleBundleFile` 先 file.size>512MiB拦（arrayBuffer前）→读字节→`validateBundleArchive`（parseStoredZip逐名 validateZipEntryName/重名/CRC/store/加密/截断，project.json>64MiB/manifest>4MiB，manifest path逐字等于条目且在 assets/下、id000–999唯一、size==字节、key==imageMatchKey(project.assets[id].src)、schema、validateProject硬错、递归 imageData 任意层硬拒；**data:image/ 字符串合法放行**（data URL src→key null→assets/<id>-image.<ext>，原文出现也放行）；extras/missing矛盾/title/src/无image节点/软警告仅警告）→全过才 `askDiscardEdits("打开项目")`→loadProject(R2a)→逐项 `bindImageFile(id,new File(...))`→未覆盖的缓存binding再decode→N/M/K汇总。N=manifest.assets.length；**M=逐项bind后仍 source==="cache"的条数**；K=bind后无binding的image节点（broken已建binding不算）。M4复审必须项：M从plan的「bind前」改到bind后，同key旧缓存再导入 M=0，不重复N+M；UI W7f A含回归。
+- **约束/安全**：第1–4步只读不碰state/DOM/cache/localStorage、不弹confirm；硬错当前项目/绑定/缓存/画面/localStorage全不变；不动 JSON「打开项目」/保存/导出视频；decode失败只走R2b broken不回滚；缺图可导；source仍session→刷新来自cache不新增；超20MB/300MB/配额/旧key失败保留等沿用W7d；`loadProject`可选deferImageDecode仅导入；`bindImageFile`可选deferredRevokes避免已撤URL console error；不远程、不落盘、不支持deflate/加密包。
+- **验证**：node --check0；`npm test` **60/60**(+10)；`check:ui` **48/48**(+3)；`--import` **60/60**；`--export` **22/22**（日志 `.tmp-tests/w7f-review-export2.log`）；console/pageerror0。A 成功W7e包→2/2本次选择+IDB2→reload来自缓存→同key旧缓存再导toast N2/M0/K0；B dirty后5坏包（越界名/缺manifest/path不符/顶层+嵌套imageData）每次旧状态/IDB/blob src/canvas/localStorage不变/dialog0/download0，undo+reload恢复；C 清缓存后缺图包0/2仍缺2可再导出missing2。Python外部zip（deflate/加密flag/traversal/CRC坏）真#bundleInput全拒状态不变；真 `w7e-sample.zip` 合法外部导入2/2→reload缓存。
+- **M4复审通过（1必须项已修）**：计划先裁决 data:image 不拒/补64MiB+4MiB/toast即时；最终复审指 M 计数时点为计划口径缺陷，已修+UI回归，其余通过。非阻塞未做：loadProject成功后极低概率异常catch文案仍「无法导入」；assetId类型畸形警告undefined；decode失败包内图仍计N；N对orphan asset也计入。**未做**：远程拉取、磁盘解压、deflate/加密包支持、格式迁移。**素材随行导出→换机→导入→落库闭环已完成。**
+
 ### 2026-12-17 晚 W7e 导出带图项目包通过（ZIP store，M4 通过）
 
 - **已完成**：项目工具栏 `#saveBundleButton`「导出带图项目包」与「保存项目」并排；客户端零依赖标准 ZIP store（method0/flag0、CRC32、local/central/EOCD、无压缩无服务端无目录选择器），外层 `骰幕素材包-<净化标题>.zip`。条目固定 `dice-reel-bundle/project.json`、`manifest.json`、`assets/<assetId>-<safeKey>.<ext>` 全 ASCII；`project.json` 字节与保存项目 JSON 逐字一致（入口第一行同步快照 + plan/createdAt，后续只用快照）。manifest `dice-reel.bundle/1` / ISO createdAt / project{schema,title} / assets{id,key,path,originalName,type,size,src} / missing{id,key,reason}；只取当前 nonbroken 有 file 的绑定，缺图/坏图不拦、写入 missing 并 toast「有 N 张图片未能随包」，无图也能导。safeBundleKey 只留 ASCII `[a-z0-9._-]`、折叠 _/..、trim、空→image、>64 前55+8位 FNV-1a；扩展 file.type→原名→.bin；`<assetId>-` 前缀+重名拒绝；普通安全 key 原样保留、解压后可继续 W7a 选文件夹自动匹配（危险/超长 key 不保证，manifest.key exact）。图片合计 >400MiB 构建前拒、CRC 按 1MiB file.slice 分块、Blob parts 原 File 引用；全程只读不写 localStorage/IDB、不改 project/bindings/elements、不联网。
@@ -109,7 +116,7 @@
 
 ### 后续完整流程需求（2026-12-17 晚用户提出，未排期）
 
-- **素材随行**：保存 HTML 目前只保留 `src` 引用；W7d 已做了第一小单（把用户本地选择的图片绑定按 src key 缓存在本机 IndexedDB，刷新/重拆复用，不下载远程 src、不随项目文件携带），W7e 已做了第二小单（导出带图项目包 `.zip`，含 project/manifest/原始图片字节，缺图不拦；仍不读远程）。用户要求的完整流程仍需在保存/导入时把正文图片素材一起拉取并随项目保存（W7f 导入包与远程拉取尚未排期，改动另起工单）；W7a「只绑定用户本地文件夹、不下载远程 src」仍是当前实现口径。
+- **素材随行**：保存 HTML 目前只保留 `src` 引用；W7d 已做了第一小单（把用户本地选择的图片绑定按 src key 缓存在本机 IndexedDB，刷新/重拆复用，不下载远程 src、不随项目文件携带），W7e 已做了第二小单（导出带图项目包 `.zip`，含 project/manifest/原始图片字节，缺图不拦；仍不读远程），W7f 已做了第三小单（导入 `.zip`、校验后恢复项目与图片并重新落库；仍不读远程）。**只存 HTML 就自动下载远程图片**仍未做（远程拉取尚未排期，需先向用户确认版权/隐私口径；改动另起工单）；W7a「只绑定用户本地文件夹、不下载远程 src」仍是当前实现口径。
 - **多站点**：完整流程需支持 **骨碌碌**（目前唯一做过 R1 真素材验收）、**NGA**、**贴吧**（留作备选）的安科文本与素材拉取。NGA 之前只做过登录态页面 1 页人工核对（访客入口 403）；贴吧还未核对。各站先用真实页面样本核对文本 DOM、作者/楼层/读者回复、图片 URL/懒加载/登录要求，再拆站点工单；不能把骨碌碌的 `ContentCard_card[id=floorN]` 规则当作通用规则。
 - 两项都不改变当前下一步：先等用户点名；不报工期/百分比，不并行铺开 M1–M5。
 
@@ -117,13 +124,13 @@
 
 - **localStorage 配额**：W4 的 HTML 分支放宽到 20 MB，导入后 `source.text` 全文进入项目 JSON，自动保存（`saveLocalNow`）可能因配额失败。坏节点校验在 R2a、配额与保存失败提示在 R2b 已处理（失败 toast + 常驻错误态 + 成功复位）；坏存档备份键占用双倍存储是非阻塞遗留。
 - **真实 HTML 结构与 W4 假设不符**：骨碌碌读者页 DOM 已核对，W4R 已适配通过；W7a 已按真实 CDN src 重定并完成匹配；不能只凭合成夹具自证。
-- **图片与长文**：W7d 已定本地绑定缓存形态（IndexedDB、不随项目）；W7e 导出带图项目包格式已定（列出见上）；W7f 导入包与远程拉取仍未定，R1 只做最小承诺。
+- **图片与长文**：W7d 已定本地绑定缓存形态（IndexedDB、不随项目）；W7e 导出带图项目包格式已定（列出见上）；W7f 导入包已定并实现（本机 zip，回载并落库）；远程拉取仍未定，R1 只做最小承诺。
 
 ## R2：从“能导入”到“能发一部真片”
 
-R1 真素材验收已过（骨碌碌）、R2a/R2b/W4b/W7d/W7e 已完成（M4 通过）、W6 推后；素材随行 W7d 绑定缓存与 W7e 带图 ZIP 导出已做，W7f 导入包、远程拉取与多站点需求已记入上方后续需求节。以下是候选优先级，不是已排期工单（等用户点名）：
+R1 真素材验收已过（骨碌碌）、R2a/R2b/W4b/W7d/W7e/W7f 已完成（M4 通过）、W6 推后；素材随行 W7d 绑定缓存→W7e 带图 ZIP 导出→W7f 导入回载/落库闭环已完成，远程拉取与多站点需求已记入上方后续需求节。以下是候选优先级，不是已排期工单（等用户点名）：
 
-1. **数据安全（R2a+R2b 已完成）、导入契约（W4b 已完成）、绑定缓存（W7d 已完成）与带图导出包（W7e 已完成）**：坏项目全量校验与事务回滚、坏存档另存备份、localStorage 配额/保存失败可感知提示、broken 图片拦截与恢复、origin.offset 真占位契约、IndexedDB 绑定缓存/恢复/上限/清除、W7e 客户端 store ZIP 导出/project 逐字/安全文件名/400MB/Python zipfile 交叉验证；无未关闭必须项。下一步等用户点名。
+1. **数据安全（R2a+R2b 已完成）、导入契约（W4b 已完成）、绑定缓存（W7d 已完成）、带图导出包（W7e 已完成）与带图导入包（W7f 已完成）**：坏项目全量校验与事务回滚、坏存档另存备份、localStorage 配额/保存失败可感知提示、broken 图片拦截与恢复、origin.offset 真占位契约、IndexedDB 绑定缓存/恢复/上限/清除、W7e 客户端 store ZIP 导出/project 逐字/安全文件名/400MB/Python zipfile 交叉验证、W7f 读取侧逐名安全校验/manifest映射/两阶段导入/bindImageFile自动落库/坏包零副作用/缺图与data URL 边界；无未关闭必须项。下一步等用户点名。
 2. **用真实稿件做 1–3 分钟成片**，只修真正阻断发布的 3 项以内问题。
 3. 音频/BGM、字幕节奏与增强导出：先问用户要不要，不默认大做。
 4. 审阅效率（批量接受、按风险筛选、版本差异）：真稿长到需要时再做。

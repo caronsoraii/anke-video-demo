@@ -51,14 +51,14 @@
 | W4b | HTML 线性化 origin.offset 去字符串搜索（契约正确性小修） | W4R、R2b | 已完成（2026-12-17 晚，M4 通过、无必须项） |
 | W7d | 本地图片绑定持久化到 IndexedDB（素材随行前置） | W7c、R2b | 已完成（2026-12-17 晚，M4 通过） |
 | W7e | 导出带图项目包（客户端 ZIP store，零依赖） | W7d | 已完成（2026-12-17 晚，M4 通过） |
-| W7f | 导入带图项目包（读取侧校验→现有 loadProject/bindImageFile） | W7e | 已展开，待派发（2026-12-17 晚） |
+| W7f | 导入带图项目包（读取侧校验→现有 loadProject/bindImageFile） | W7e | 已完成（2026-12-17 晚，M4 通过） |
 | W8 | 链接取页（参考） | W4 | 纲要 |
 | W9 | 书签脚本（参考） | W4 | 纲要 |
 | M1 系列 | 解析器规则扩展 | 需要真实样本 | 暂缓 |
 
-2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4 → W4R → W7a → W7b → W7c → **R2a → R2b → W4b → W7d → W7e**。W4R 后 M4 同意 **取消 W5**（原「只看作者楼层」前提不成立，去噪已由 W4R 吸收）；W7a/W7b/W7c 已完成（本地图片 ID 段匹配 + 手动绑定、真图预览导出、重拆保留 src）；**W6 实测推后**（有效格式约 1%，见 ROADMAP）。**R1 真素材验收已通过（2026-12-17 晚；真实样本 17 张正文图下载到本机、自动匹配 17/17；切 3–5 楼 123.3s 导出与抽帧通过；仅骨碌碌前 12 楼样本）；用户新增后续需求：素材随行拉取 + 多站点（骨碌碌/NGA/贴吧）文本与素材支持，尚未开工。R2a 坏项目校验与事务加载已完成（2026-12-17 晚，M4 通过、无必须项）。R2b 自动保存失败可感知 + 图片解码失败状态已完成（2026-12-17 晚，M4 通过）。W4b origin.offset 去字符串搜索已完成（2026-12-17 晚，M4 通过）。W7d 本地图片绑定 IndexedDB 持久化已完成（2026-12-17 晚，M4 通过；刷新/重拆按 src key 自动恢复、来源标签、20MB/300MB 与清除入口）。W7e 导出带图项目包已完成（2026-12-17 晚，M4 通过；客户端 store ZIP、project/manifest/安全 assets、缺图不拦、400MB）；素材随行导出侧闭环，W7f 导入包/远程拉取未做。下一张未派（等用户点名）。** W8/W9 在 R2 之后按需，范围按新需求重议。同一时间只跑一张。
+2026-12-17 重审后按 [docs/ROADMAP.md](ROADMAP.md) 收敛为单线，已走过 W3c → W4 → W4R → W7a → W7b → W7c → **R2a → R2b → W4b → W7d → W7e → W7f**。W4R 后 M4 同意 **取消 W5**（原「只看作者楼层」前提不成立，去噪已由 W4R 吸收）；W7a/W7b/W7c 已完成（本地图片 ID 段匹配 + 手动绑定、真图预览导出、重拆保留 src）；**W6 实测推后**（有效格式约 1%，见 ROADMAP）。**R1 真素材验收已通过（2026-12-17 晚；真实样本 17 张正文图下载到本机、自动匹配 17/17；切 3–5 楼 123.3s 导出与抽帧通过；仅骨碌碌前 12 楼样本）；用户新增后续需求：素材随行（W7d本地绑定缓存→W7e导出→W7f导入，导出→换机→导入→落库闭环；远程拉取仍未做）+ 多站点（骨碌碌/NGA/贴吧）文本与素材支持（未开工）。R2a 坏项目校验与事务加载已完成（2026-12-17 晚，M4 通过、无必须项）。R2b 自动保存失败可感知 + 图片解码失败状态已完成（2026-12-17 晚，M4 通过）。W4b origin.offset 去字符串搜索已完成（2026-12-17 晚，M4 通过）。W7d 本地图片绑定 IndexedDB 持久化已完成（2026-12-17 晚，M4 通过；刷新/重拆按 src key 自动恢复、来源标签、20MB/300MB 与清除入口）。W7e 导出带图项目包已完成（2026-12-17 晚，M4 通过；客户端 store ZIP、project/manifest/安全 assets、缺图不拦、400MB）。W7f 导入带图项目包已完成（2026-12-17 晚，M4 通过；读取侧逐名校验/512MB/2000条、两阶段校验后 loadProject+bindImageFile、坏包不动现状、缺图+本机缓存恢复；素材随行 导出→换机→导入→落库 闭环）。远程拉取与多站点未做；下一张未派（等用户点名）。** W8/W9 在 R2 之后按需，范围按新需求重议。同一时间只跑一张。
 
-> 2026-12-17 晚最新状态请以 [docs/HANDOFF.md](HANDOFF.md) 顶部「2026-12-17 晚 W7e 导出带图项目包通过（最新）」与 [docs/ROADMAP.md](ROADMAP.md) 为准：没有未关闭的 M4 必须项；R1 真素材验收已通过（骨碌碌）；R2a、R2b、W4b、W7d、W7e 已完成；W7f 导入包、远程拉取与多站点尚未开工。
+> 2026-12-17 晚最新状态请以 [docs/HANDOFF.md](HANDOFF.md) 顶部「2026-12-17 晚 W7f 导入带图项目包通过（最新）」与 [docs/ROADMAP.md](ROADMAP.md) 为准：没有未关闭的 M4 必须项；R1 真素材验收已通过（骨碌碌）；R2a、R2b、W4b、W7d、W7e、W7f 已完成；远程拉取与多站点尚未开工。
 
 **2026-12-17 真实样本核对（骨碌碌书 88，前 12 楼）。** 用户给出 <https://www.gululu.world/book/88>；规划方把浏览器已渲染的前 12 楼 DOM 存为 `samples/gululu-book88-floor1-12.html`（约 356 KB，只在本机，`.gitignore` 排除 `samples/`）。真实结构：楼层卡 `div[class*="ContentCard_card"][id="floorN"]`，作者 `[class*="AuthorDetails_infoWrapper"] strong`，正文 `[class*="FloorContent_richText"]`（直接子元素为 `RichTextParagraph_container` 与独立 `img`）；段内有 `RichTextParagraph_inlineCommentNumber`（评论数字）与 `RichTextParagraph_menuBtn`（菜单）。旧 `extractBlocks` 实跑：0 个 `article` → body 兜底 → 1 个楼层、author null；文本混入导航/书名/作者/日期/评论数字/`N条评论`；29 张 asset 里 12 张是头像。**因此做 W4R，已完成并通过 M4。** 另：12 层显示作者全是「王子2326」，页面作者名/头像每层相同；**M4 2026-12-17 判定取消 W5，直接做 W7a。**
 
@@ -967,9 +967,9 @@ const result = await page.evaluate(async ({ origin, html }) => {
 - loadProject 成功后旧 URL revoke 沿用现有实现（成功路径 setTimeout0）；在 `loadProject` 成功后先做的自动缓存恢复可能给包内 id 带来旧 binding，调用 bindImageFile 覆盖时按现有 URL 回收/identity 守护，不得出现已被撤 URL 的 `<img>` console error。若先挂载自动恢复会影响导入，可让 loadProject 接受可选参数（不破坏其它调用与 R2a 回滚），但不要另写 loadProject 或改变旧行为。
 - **缺失 vs 本机缓存 + 汇总 toast（M4 提醒：按 plan 即时算，不等 decode、不改 bindImageFile 返回值）**：loadProject 会按 key 从本机 IndexedDB 恢复旧绑定；manifest.missing 的图若有本机缓存恢复要如实计入恢复数而非仍缺。成功路径 toast 要能区分三类（允许文案微调，但须有这些数字语义）：
    - **随包导入 N 张**：`N = manifest.assets.length`（包内声明的随包图片条数；逐项 `bindImageFile` 立即建 binding，decode 失败由 R2b「这张图片无法显示，请换一张」toast 单独提示，不在汇总里等它）。
-   - **从本机缓存恢复 M 张**：`M = loadProject(project)` 之后、逐项 `bindImageFile` 之前，`state.imageBindings` 中 `source === "cache"` 的条数；manifest.missing 的 id 若有旧缓存会体现在这里。
+   - **从本机缓存恢复 M 张**：**逐项 `bindImageFile` 循环结束后**，`state.imageBindings` 中 `source === "cache"` 的条数；只算最终仍来自本机缓存、未被包内覆盖的（manifest.missing 的 id 若有旧缓存会体现在这里；同 key 缓存与包内都有时被覆盖为 session 不计 M）。**（M4 复审必须项修订：计划原写“loadProject 之后、bind 之前”会与 N 重复计数，已改到 bind 之后；同 key 旧缓存再导入应 M=0，并已加 UI 回归。）**
    - **仍缺 K 张**：逐项 `bindImageFile` 之后，`state.project.nodes` 的 image 节点中仍没有 `state.imageBindings.get(assetId)` 的数量（含 manifest.missing 且无本机恢复；不含已建 binding 但随后 decode 失败的 broken，那种由 R2b 单独 toast）。
-   - 例：W7e 缺图包在清空本地缓存后导入 → N=0、M=0、K=2；成功 2 图包在清空缓存后导入 → N=2、M=0、K=0；无图片项目三类皆 0 不报错。注意 M 是导入覆盖前 loadProject 时的恢复数：同 key 本机缓存与包内都有时，先计入 M，随后 bindImageFile 覆盖为包内 session binding 并计入 N；按这个发生顺序表述，不宣称 N+M+K 严格等于去重节点数。
+   - 例：W7e 缺图包在清空本地缓存后导入 → N=0、M=0、K=2；成功 2 图包在清空缓存后导入 → N=2、M=0、K=0；同 key 旧缓存已有 2 张时再导入成功 2 图包 → N=2、M=0、K=0（覆盖后全是 session）；无图片项目三类皆 0 不报错。对 W7e 自家规范包，N（随包）+M（最终仍本机缓存）+K（仍缺）= 项目图片节点数，语义自洽。
 
 **允许改动**：`src/web/app.js`、`src/web/index.html`、必要时 `src/web/styles.css`、`src/core/zip-store.js`（读取辅助/让 parse 端校验 name）、`src/core/project-bundle.js`（建议加 `validateBundle`/`planBundleImport` 纯函数）、新增测试（如 `tests/import-bundle.test.mjs`）、`scripts/check-ui.mjs`、`docs/DATA-CONTRACT.md`。不新增依赖、不碰 server/renderer/视频导出/远程拉取/W7e 导出行为。
 
@@ -989,6 +989,15 @@ const result = await page.evaluate(async ({ origin, html }) => {
 5. **DATA-CONTRACT**：§7 新 W7f 段写入口/上限(512MB,2000)/硬错与警告/读取侧逐名 validate/两阶段事务/只读校验/复用 loadProject+bindImageFile/无新 source/decode broken/缺图+本机缓存恢复计数/不联网/安全边界；明确现在没做远程拉取。README/HANDOFF/ROADMAP/WORK-ORDERS 由规划方收尾同步。
 
 **完成定义**：用户可在工具栏选 W7e 导出的 `.zip`，校验后打开项目、2/2 图片恢复为本次选择，刷新来自 IndexedDB；坏包（路径穿越/缺 manifest/path不符/imageData）硬拒且旧项目、绑定、缓存、画面、localStorage 全不变；缺图包可打开且 toast/可再导出；纯单测覆盖读取侧安全+manifest映射+合法往返；UI +3 →48/60/22；四档通过；Python 外部包拒绝验证记录在案；不新增依赖，不做远程拉取、解压到磁盘、deflate/加密包支持或格式迁移。**（W7f 完成后素材随行导出→换机→导入→落库闭环；不包含“只存 HTML 自动下载远程图”。）**
+**实施结果与审阅记录（2026-12-17 晚）**
+- 执行方 `w7f-executor` 实现：`src/core/project-bundle.js` +262（validateBundle/validateBundleArchive/assertBundleArchiveSize：512MiB、2000条、project.json>64MiB、manifest>4MiB、逐条path/id/size/key/schema/validateProject、递归imageData拒、data:image放行、warnings/extras/imports/counts）；`src/core/zip-store.js` +5（parseStoredZip 每条 validateZipEntryName + seenNames 重名拒）；`src/web/app.js` +94/−5（handleBundleFile、bundleImportBusy 互斥、deferImageDecode、deferredRevokes）；`src/web/index.html` +2（#openBundleButton、#bundleInput）；`scripts/check-ui.mjs` +275/−1；`docs/DATA-CONTRACT.md` +3/−2；新 `tests/import-bundle.test.mjs` 463行10条。无新依赖。
+- 实现口径：独立入口；`assertBundleArchiveSize(file.size)` 在 arrayBuffer 前→读字节→`validateBundleArchive`（parse 逐名+validateBundle 全量抛错）→全部通过才 `askDiscardEdits("打开项目")`→`loadProject(project,{deferImageDecode:true})`→逐项 `bindImageFile(id,new File(...),deferredRevokes)`→未覆盖的缓存恢复 binding 再 decode→render/回收→按 plan 即时报 N/M/K 汇总 toast。硬错不碰 state/DOM/cache；`loadProject` R2a 回滚沿用；decode失败只 R2b broken不回滚。不改 JSON 入口/保存/导出视频；无远程、无磁盘解压。
+- `src/core/zip-store.js` 读取侧漏洞已补：parseStoredZip 现在先 `validateZipEntryName` 每条、seenNames 拒重名（W7e 旧单测仍过）；validateBundle 再防御一次；W7e 的旧读侧边界句已在 DATA-CONTRACT 更新。
+- **M4 计划审阅修订**：你裁决 `data:image/` 字符串不得硬拒（合法 data URL src 是 W7a 产物）；硬错改为递归任意层键名 `imageData`；新增 project.json>64MiB、manifest.json>4MiB 上限；toast N/M/K 改为按 plan 即时不等 decode、不改 bindImageFile 返回值；data URL src 正向回测加入。计划提交 `ddae93f`。
+- **M4 最终复审：1 条必须项（已修）**：M 原按计划误放 `loadProject` 后、bind 前，同 key 旧缓存+包内图时会 N=2/M=2 重复计。现 M 改到 **逐项 bindImageFile 循环之后** 数最终仍 source==="cache" 的数量；同 key 已覆盖为 session→M=0。`scripts/check-ui.mjs` W7f A 内加了同 key 旧缓存再导入回归（toast 必须含「随包导入2/本机缓存恢复0/仍缺0」、行变本次选择），条数仍+3；DATA-CONTRACT §7 已把 M 口径改对；DATA-CONTRACT 旧 parseStoredZip 边界句同步更新。此必须项是计划口径缺陷（执行方原严格照工单），M4 已说明。
+- **规划方独立验收（M 修正后最终工作树）**：node --check 5 js 0；`npm test` **60/60**（+10）；`check:ui` **48/48**（+3，含新同key回归）；`--import` **60/60**（+3）；`--export` **22/22**（完整跑完，日志 `.tmp-tests/w7f-review-export2.log`，约3分50秒）；页面 console/pageerror 0；exports/jobs0、preview13 tracked不变；git status 仅允许 7 文件。子代理外部 Python zipfile 探针日志 `.tmp-tests/w7f-external-probe.log`：deflate/加密flag/路径穿越/CRC坏4包真 #bundleInput 拒绝、状态全不变/errors0；真实 `w7e-sample.zip` 合法外部导入2/2本次选择→reload来自缓存；同key旧缓存先导旧版日志N2/M2已由规划方新增 A 回归改验 N2/M0/K0。
+- M4 其它核对通过（硬错14类/数组深层imageData/合法 data URL、原文出现 data:image 等均按口径；test60自跑；未越界）。**非阻塞（未做，记 HANDOFF）**：loadProject 成功后概率极低的异常 catch 仍说「无法导入」而未区分「项目已打开，但图片导入中断」；imageNodeIds 未校验 assetId 类型时警告可能显示 undefined（不广泛修）；decode失败包内图仍计 N 并另由 R2b 提示；N=manifest.assets.length 对 orphan asset 会计入。**未做**：远程拉取、磁盘解压、deflate/加密包支持、格式迁移、服务端。
+
 
 ---
 

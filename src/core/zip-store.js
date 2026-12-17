@@ -239,6 +239,7 @@ export function parseStoredZip(input) {
   if (disk !== 0 || cdDisk !== 0 || countOnDisk !== count) throw new Error("不支持多卷 ZIP");
   if (cdOffset + cdSize > eocdAt) throw new Error("ZIP 中央目录越界");
   const entries = [];
+  const seenNames = new Set();
   let cursor = cdOffset;
   for (let i = 0; i < count; i += 1) {
     if (cursor + 46 > eocdAt || view.getUint32(cursor, true) !== CENTRAL_HEADER_SIG) {
@@ -265,6 +266,10 @@ export function parseStoredZip(input) {
     } catch {
       throw new Error("ZIP 条目名不是有效的 UTF-8");
     }
+    // 读取侧安全校验：外部 zip 不受写侧 buildStoredZip 约束，这里逐名拦截穿越/非 ASCII/空段等。
+    validateZipEntryName(name);
+    if (seenNames.has(name)) throw new Error(`ZIP 条目名重复：${name}`);
+    seenNames.add(name);
     if (localOffset + 30 > cdOffset || view.getUint32(localOffset, true) !== LOCAL_HEADER_SIG) {
       throw new Error(`ZIP 本地文件头损坏：${name}`);
     }

@@ -46,6 +46,7 @@
         </button>
         <button class="button-ghost" id="saveBundleButton" type="button" title="导出包含当前项目 JSON、图片清单与已绑定图片原始字节的 .zip（不压缩、不联网）">导出带图项目包</button>
         <button class="button-ghost" id="openButton" type="button" title="打开已保存的项目 JSON">打开项目</button>
+        <button class="button-ghost" id="openBundleButton" type="button" title="打开导出的带图项目包 .zip（校验后恢复项目与图片）">打开带图项目包</button>
         <button class="button-primary" id="exportButton" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5"/><path d="M4 17v3h16v-3"/></svg>导出成片
         </button>
@@ -91,6 +92,7 @@
           <button class="button-small" id="sampleButton" type="button" title="恢复原创演示原文">示例</button>
           <input id="fileInput" type="file" accept=".txt,.md,.html,.htm,text/plain,text/markdown,text/html" hidden />
           <input id="projectInput" type="file" accept=".json,application/json" hidden />
+          <input id="bundleInput" type="file" accept=".zip,application/zip" hidden />
         </div>
 
         <div class="source-stats" id="sourceStats"></div>

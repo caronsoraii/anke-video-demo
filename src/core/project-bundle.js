@@ -1,6 +1,8 @@
-// W7e 带图项目包（.zip 导出）的纯规划函数：无 DOM、无文件读取、不发网络请求。
-// 只根据入口同步传入的项目与绑定快照做决定；调用方随后异步分块读图/算 CRC 时不再读 state。
+// W7e 带图项目包（.zip 导出）与 W7f 读取侧校验的纯函数：无 DOM、无文件读取、不发网络请求。
+// 导出只根据入口同步传入的项目与绑定快照做决定；导入只校验内存里的 ZIP 条目与 JSON，不落磁盘。
 import { imageMatchKey } from "./image-bindings.js";
+import { validateProject } from "./project-validation.mjs";
+import { parseStoredZip, validateZipEntryName } from "./zip-store.js";
 
 export const BUNDLE_FORMAT = "dice-reel.bundle/1";
 export const BUNDLE_ROOT_DIR = "dice-reel-bundle";
@@ -8,6 +10,11 @@ export const BUNDLE_PROJECT_PATH = `${BUNDLE_ROOT_DIR}/project.json`;
 export const BUNDLE_MANIFEST_PATH = `${BUNDLE_ROOT_DIR}/manifest.json`;
 export const BUNDLE_ASSETS_DIR = `${BUNDLE_ROOT_DIR}/assets`;
 export const BUNDLE_MAX_IMAGE_BYTES = 400 * 1024 * 1024;
+export const BUNDLE_MAX_ARCHIVE_BYTES = 512 * 1024 * 1024;
+export const BUNDLE_MAX_ARCHIVE_ENTRIES = 2000;
+export const BUNDLE_MAX_PROJECT_JSON_BYTES = 64 * 1024 * 1024;
+export const BUNDLE_MAX_MANIFEST_JSON_BYTES = 4 * 1024 * 1024;
+export const BUNDLE_LARGE_ARCHIVE_BYTES = 200 * 1024 * 1024;
 
 export const BUNDLE_IMAGE_EXTENSIONS = Object.freeze(["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "avif", "ico", "tif", "tiff"]);
 const ALLOWED_EXTENSIONS = new Set(BUNDLE_IMAGE_EXTENSIONS);
@@ -163,4 +170,257 @@ export function createBundleManifest(plan, createdAt = new Date().toISOString())
     assets: plan.assets.map((asset) => ({ ...asset })),
     missing: plan.missing.map((item) => ({ ...item }))
   };
+}
+
+/* ===================== W7f 导入带图项目包：读取侧全量校验（纯函数） ===================== */
+
+function isPlainRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function bundleBytesOf(input) {
+  if (input instanceof Uint8Array) return input;
+  if (ArrayBuffer.isView(input)) return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+  if (input instanceof ArrayBuffer) return new Uint8Array(input);
+  throw new TypeError("带图项目包字节数据只接受 Uint8Array、ArrayBuffer 或其它 ArrayBuffer 视图");
+}
+
+/** file.size 在 arrayBuffer() 之前先拦：> 512 MiB 直接拒（纯函数，便于单测边界）。 */
+export function assertBundleArchiveSize(byteLength) {
+  if (typeof byteLength !== "number" || !Number.isFinite(byteLength) || byteLength < 0) {
+    throw new Error("带图项目包文件大小未知，无法导入");
+  }
+  if (byteLength > BUNDLE_MAX_ARCHIVE_BYTES) {
+    throw new Error("带图项目包超过 512 MB 上限，无法导入");
+  }
+}
+
+/** 递归扫描任意层级的对象键名；只认键名严格等于 imageData 的属性（字符串值一律不算）。 */
+function findImageDataPath(root) {
+  const stack = [{ value: root, path: "project" }];
+  while (stack.length > 0) {
+    const { value, path } = stack.pop();
+    if (Array.isArray(value)) {
+      for (let i = value.length - 1; i >= 0; i -= 1) stack.push({ value: value[i], path: `${path}[${i}]` });
+    } else if (isPlainRecord(value)) {
+      for (const key of Object.keys(value)) {
+        if (key === "imageData") return `${path}.${key}`;
+        stack.push({ value: value[key], path: `${path}.${key}` });
+      }
+    }
+  }
+  return null;
+}
+
+function parseBundleJson(data, label) {
+  let text;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(data);
+  } catch {
+    throw new Error(`${label} 不是有效的 UTF-8 文本`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`${label} 不是合法的 JSON`);
+  }
+}
+
+function issueSummary(issues, limit = 2) {
+  return issues.slice(0, limit).map((item) => `${item.path}：${item.message}`).join("；");
+}
+
+/**
+ * 校验并映射已解析的 ZIP 条目（parseStoredZip 的 entries）。
+ * 任何硬错直接 throw（不修改入参）；通过时返回 { project, manifest, imports, warnings, extras, counts }。
+ * 第 1–4 步（大小/条目名/重复/JSON/映射）全部发生在调用方触碰 state 之前。
+ */
+export function validateBundle(entries) {
+  if (!Array.isArray(entries)) throw new Error("带图项目包条目列表无效");
+  if (entries.length > BUNDLE_MAX_ARCHIVE_ENTRIES) {
+    throw new Error(`带图项目包条目过多（${entries.length} 条，上限 ${BUNDLE_MAX_ARCHIVE_ENTRIES} 条）`);
+  }
+  const warnings = [];
+  const byName = new Map();
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    const name = entry?.name;
+    try {
+      validateZipEntryName(name);
+    } catch (error) {
+      throw new Error(`第 ${index + 1} 个条目名无效：${error.message}`);
+    }
+    if (byName.has(name)) throw new Error(`带图项目包条目名重复：${name}`);
+    if (!(entry?.data instanceof Uint8Array)) throw new Error(`条目 ${name} 的字节数据无效`);
+    byName.set(name, { name, data: entry.data });
+  }
+
+  const projectEntry = byName.get(BUNDLE_PROJECT_PATH);
+  if (!projectEntry) throw new Error(`带图项目包缺少 ${BUNDLE_PROJECT_PATH}`);
+  const manifestEntry = byName.get(BUNDLE_MANIFEST_PATH);
+  if (!manifestEntry) throw new Error(`带图项目包缺少 ${BUNDLE_MANIFEST_PATH}`);
+  if (projectEntry.data.byteLength > BUNDLE_MAX_PROJECT_JSON_BYTES) {
+    throw new Error(`project.json 解压后超过 64 MiB 上限（${projectEntry.data.byteLength} 字节）`);
+  }
+  if (manifestEntry.data.byteLength > BUNDLE_MAX_MANIFEST_JSON_BYTES) {
+    throw new Error(`manifest.json 解压后超过 4 MiB 上限（${manifestEntry.data.byteLength} 字节）`);
+  }
+
+  const project = parseBundleJson(projectEntry.data, BUNDLE_PROJECT_PATH);
+  const manifest = parseBundleJson(manifestEntry.data, BUNDLE_MANIFEST_PATH);
+  if (!isPlainRecord(project)) throw new Error("project.json 顶层必须是对象");
+  if (!isPlainRecord(manifest)) throw new Error("manifest.json 顶层必须是对象");
+
+  const manifestLabel = "manifest.json";
+  if (manifest.format !== BUNDLE_FORMAT) throw new Error(`${manifestLabel} 的 format 必须是 “${BUNDLE_FORMAT}”`);
+  if (typeof manifest.createdAt !== "string" || manifest.createdAt.length === 0) {
+    throw new Error(`${manifestLabel} 缺少字符串 createdAt`);
+  }
+  if (!isPlainRecord(manifest.project) || typeof manifest.project.schema !== "string" ||
+      typeof manifest.project.title !== "string") {
+    throw new Error(`${manifestLabel} 的 project 必须是含字符串 schema/title 的对象`);
+  }
+  if (!Array.isArray(manifest.assets)) throw new Error(`${manifestLabel} 的 assets 必须是数组`);
+  if (!Array.isArray(manifest.missing)) throw new Error(`${manifestLabel} 的 missing 必须是数组`);
+
+  const forbiddenPath = findImageDataPath(project);
+  if (forbiddenPath) throw new Error(`project.json 在 ${forbiddenPath} 含禁止的 imageData 字段`);
+
+  const validation = validateProject(project);
+  if (!validation.ok) {
+    throw new Error(`project.json 校验失败：${issueSummary(validation.errors)}（共 ${validation.errors.length} 条）`);
+  }
+  for (const item of validation.warnings) warnings.push(`project.json 提示：${item.path}：${item.message}`);
+  if (manifest.project.schema !== project.schema) {
+    throw new Error(`${manifestLabel} 的 project.schema 与 project.json 的 schema 不一致`);
+  }
+
+  const projectTitle = typeof project.title === "string" ? project.title : "";
+  if (manifest.project.title !== projectTitle) {
+    warnings.push(`manifest.project.title 与 project.json 不一致（以 project.json 的《${projectTitle}》为准）`);
+  }
+
+  const projectAssetsById = new Map();
+  for (const asset of Array.isArray(project.assets) ? project.assets : []) {
+    if (isPlainRecord(asset) && typeof asset.id === "string") projectAssetsById.set(asset.id, asset);
+  }
+  const imageNodeIds = new Set();
+  for (const node of project.nodes) {
+    if (isPlainRecord(node) && node.kind === "image") imageNodeIds.add(node.assetId);
+  }
+
+  const imports = [];
+  const manifestAssetIds = new Set();
+  const manifestPaths = new Set();
+  manifest.assets.forEach((item, index) => {
+    const label = `manifest.assets[${index}]`;
+    if (!isPlainRecord(item)) throw new Error(`${label} 必须是对象`);
+    if (typeof item.id !== "string" || !/^[0-9]{3}$/.test(item.id)) {
+      throw new Error(`${label}.id 必须是 000–999 的三位字符串`);
+    }
+    if (manifestAssetIds.has(item.id)) throw new Error(`${label}.id 重复：${item.id}`);
+    manifestAssetIds.add(item.id);
+    if (item.key !== null && typeof item.key !== "string") throw new Error(`${label}.key 必须是字符串或 null`);
+    if (typeof item.path !== "string" || item.path.length === 0) throw new Error(`${label}.path 必须是非空字符串`);
+    try {
+      validateZipEntryName(item.path);
+    } catch (error) {
+      throw new Error(`${label}.path 不是安全的 ZIP 条目名：${error.message}`);
+    }
+    if (!item.path.startsWith(`${BUNDLE_ASSETS_DIR}/`)) {
+      throw new Error(`${label}.path 必须在 ${BUNDLE_ASSETS_DIR}/ 下`);
+    }
+    const entry = byName.get(item.path);
+    if (!entry) throw new Error(`${label}.path 在包内不存在：${item.path}`);
+    manifestPaths.add(item.path);
+    if (typeof item.originalName !== "string" || item.originalName.length === 0) {
+      throw new Error(`${label}.originalName 必须是非空字符串`);
+    }
+    if (typeof item.type !== "string") throw new Error(`${label}.type 必须是字符串`);
+    if (typeof item.src !== "string") throw new Error(`${label}.src 必须是字符串`);
+    if (!Number.isInteger(item.size) || item.size < 0) throw new Error(`${label}.size 必须是非负整数`);
+    if (item.size !== entry.data.byteLength) {
+      throw new Error(`${label}.size 与条目字节数不一致（${item.size} ≠ ${entry.data.byteLength}）`);
+    }
+    const projectAsset = projectAssetsById.get(item.id);
+    if (!projectAsset) warnings.push(`manifest.assets 的 ${item.id} 在 project.json 的 assets 中没有对应条目`);
+    const projectSrc = typeof projectAsset?.src === "string" ? projectAsset.src : null;
+    const expectedKey = imageMatchKey(projectSrc);
+    if (item.key !== expectedKey) {
+      throw new Error(`${label}.key 与 project.json 对应 asset 的 src 不一致`);
+    }
+    if (projectSrc !== null && item.src !== projectSrc) {
+      warnings.push(`manifest.assets 的 ${item.id} 的 src 与 project.json 不一致（已忽略 manifest.src）`);
+    }
+    const bindable = imageNodeIds.has(item.id);
+    if (!bindable) warnings.push(`manifest.assets 的 ${item.id} 在 project.json 中没有对应 image 节点，已忽略该图片`);
+    imports.push({
+      id: item.id,
+      key: item.key,
+      path: item.path,
+      originalName: item.originalName,
+      type: item.type,
+      size: item.size,
+      src: projectSrc ?? "",
+      bytes: entry.data,
+      bindable
+    });
+  });
+
+  const knownPaths = new Set([BUNDLE_PROJECT_PATH, BUNDLE_MANIFEST_PATH, ...manifestPaths]);
+  const extras = [...byName.keys()].filter((name) => !knownPaths.has(name));
+  if (extras.length > 0) {
+    const shown = extras.slice(0, 3).join("、");
+    warnings.push(`包内有 ${extras.length} 个多余条目（未参与导入、不绑定、不写缓存）：${shown}${extras.length > 3 ? "……" : ""}`);
+  }
+
+  const missingIds = new Set();
+  manifest.missing.forEach((item, index) => {
+    const label = `manifest.missing[${index}]`;
+    if (!isPlainRecord(item)) throw new Error(`${label} 必须是对象`);
+    if (typeof item.id !== "string" || !/^[0-9]{3}$/.test(item.id)) {
+      throw new Error(`${label}.id 必须是 000–999 的三位字符串`);
+    }
+    if (item.key !== null && typeof item.key !== "string") throw new Error(`${label}.key 必须是字符串或 null`);
+    if (typeof item.reason !== "string" || item.reason.length === 0) throw new Error(`${label}.reason 必须是非空字符串`);
+    if (missingIds.has(item.id)) warnings.push(`manifest.missing 的 id ${item.id} 重复`);
+    missingIds.add(item.id);
+    if (manifestAssetIds.has(item.id)) {
+      warnings.push(`manifest.missing 的 ${item.id} 同时出现在 manifest.assets 中（以随包图片为准）`);
+    }
+    if (!imageNodeIds.has(item.id)) {
+      warnings.push(`manifest.missing 的 ${item.id} 在 project.json 中没有对应 image 节点`);
+    }
+    const expectedKey = imageMatchKey(projectAssetsById.get(item.id)?.src);
+    if (item.key !== expectedKey) {
+      warnings.push(`manifest.missing 的 ${item.id} 的 key 与 project.json 的 src 不一致（以 project.json 为准）`);
+    }
+  });
+  for (const id of imageNodeIds) {
+    if (!manifestAssetIds.has(id) && !missingIds.has(id)) {
+      warnings.push(`project.json 的图片 {{${id}}} 未出现在 manifest.assets 或 manifest.missing 中`);
+    }
+  }
+
+  return {
+    project,
+    manifest,
+    imports,
+    warnings,
+    extras,
+    counts: {
+      assets: manifest.assets.length,
+      missing: manifest.missing.length,
+      extras: extras.length,
+      warnings: warnings.length
+    }
+  };
+}
+
+/** 完整读取入口：512 MiB 上限 → parseStoredZip（含逐名安全校验/重名/CRC）→ validateBundle。 */
+export function validateBundleArchive(input) {
+  const bytes = bundleBytesOf(input);
+  assertBundleArchiveSize(bytes.byteLength);
+  const parsed = parseStoredZip(bytes);
+  return validateBundle(parsed.entries);
 }

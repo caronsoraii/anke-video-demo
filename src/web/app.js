@@ -9,6 +9,9 @@ import { crc32, crc32Update, buildStoredZipParts } from "../core/zip-store.js";
 import {
   BUNDLE_PROJECT_PATH,
   BUNDLE_MANIFEST_PATH,
+  BUNDLE_LARGE_ARCHIVE_BYTES,
+  assertBundleArchiveSize,
+  validateBundleArchive,
   createBundlePlan,
   createBundleManifest,
   bundleDownloadName
@@ -59,6 +62,7 @@ const state = {
   exportTimer: 0,
   exportBusy: false,
   bundleBusy: false,
+  bundleImportBusy: false,
   imageBindings: new Map(),
   imageElements: new Map(),
   imageCache: new Map(),
@@ -252,7 +256,7 @@ function buildRestoredImageBindings(project, sessionRecords) {
   return bindings;
 }
 
-function loadProject(project, { preserveHistory = false } = {}) {
+function loadProject(project, { preserveHistory = false, deferImageDecode = false } = {}) {
   const validation = validateProject(project);
   if (!validation.ok) {
     toastProjectErrors(validation.errors);
@@ -341,7 +345,8 @@ function loadProject(project, { preserveHistory = false } = {}) {
   }
   previous.imageBindings.clear();
   previous.imageElements.clear();
-  for (const [id, binding] of state.imageBindings) void loadBindingImage(id, binding);
+  // 带图包导入需要先把缓存恢复的旧绑定替换成包内图片，可由调用方延迟这一步 decode，避免撤 URL 时报错。
+  if (!deferImageDecode) for (const [id, binding] of state.imageBindings) void loadBindingImage(id, binding);
   // 旧缩略图/预览的 DOM 已被新项目替换；延迟一个任务再收回旧 URL，避免仍在加载的 <img> 报资源错误。
   if (previousImageUrls.length) window.setTimeout(() => { for (const url of previousImageUrls) URL.revokeObjectURL(url); }, 0);
   scheduleSave();
@@ -567,9 +572,14 @@ function imageBindingKeyForAsset(id) {
   return imageMatchKey(asset?.src);
 }
 
-function bindImageFile(id, file) {
+function bindImageFile(id, file, deferredRevokes = null) {
   const previous = state.imageBindings.get(id);
-  if (previous?.url) URL.revokeObjectURL(previous.url);
+  if (previous?.url) {
+    // 带图包导入会先由 loadProject 建出缓存恢复 binding（DOM 可能已开始加载它的 blob URL），
+    // 此时把旧 URL 的回收交给调用方在替换 DOM 后再做，避免已撤 URL 的加载报错。
+    if (deferredRevokes) deferredRevokes.push(previous.url);
+    else URL.revokeObjectURL(previous.url);
+  }
   state.imageElements.delete(id);
   const key = imageBindingKeyForAsset(id);
   const binding = {
@@ -1515,6 +1525,79 @@ async function handleProjectFile(file) {
   toast(`已打开项目《${state.project.title}》：${state.project.nodes.length} 段内容。`, "success");
 }
 
+/* ===================== W7f 导入带图项目包（先全量校验，再走现有 loadProject / bindImageFile） ===================== */
+
+/**
+ * 两阶段事务：读 zip（先 file.size 上限）→ parseStoredZip/逐名校验/映射全量校验 → 全部通过才询问并 loadProject
+ * → 逐项 bindImageFile → 汇总 toast。校验阶段只读内存，不碰 state/localStorage/IndexedDB/画面，不弹 confirm。
+ * 第 7 步不做第二套事务：包内图片 decode 失败只走 R2b broken，不回滚已打开的项目。
+ */
+async function handleBundleFile(file) {
+  if (!file || state.bundleImportBusy || state.bundleBusy) return;
+  state.bundleImportBusy = true;
+  const button = $("#openBundleButton");
+  if (button) {
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+  }
+  try {
+    assertBundleArchiveSize(file.size);
+    if (file.size > BUNDLE_LARGE_ARCHIVE_BYTES) {
+      toast(`带图项目包较大（${formatFileSize(file.size)}），校验可能需要几秒，请稍候。`, "info");
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const result = validateBundleArchive(bytes);
+    // 必须排在第 1–4 步（全部校验）通过之后、loadProject 之前；用户取消则当前 state 完全不动。
+    if (!askDiscardEdits("打开项目")) return;
+    if (!loadProject(result.project, { deferImageDecode: true })) return;
+    const boundIds = new Set();
+    const deferredImageRevokes = [];
+    for (const item of result.imports) {
+      if (!item.bindable) continue;
+      const imageFile = new File([item.bytes], item.originalName, { type: item.type || "" });
+      bindImageFile(item.id, imageFile, deferredImageRevokes);
+      boundIds.add(item.id);
+    }
+    // M：逐项 bindImageFile 之后才数仍为 source==="cache" 的绑定；包内同 key 已覆盖为 session，不能再重复计。
+    let restoredFromCache = 0;
+    for (const binding of state.imageBindings.values()) {
+      if (binding?.source === "cache") restoredFromCache += 1;
+    }
+    // 未被包内图片覆盖的缓存恢复 binding 现在才开始 decode；被覆盖的不启动旧 URL 解码，避免已撤 URL 的报错。
+    for (const [id, binding] of state.imageBindings) {
+      if (!boundIds.has(id)) void loadBindingImage(id, binding);
+    }
+    renderImageBindings();
+    renderInspector();
+    renderTimeline();
+    syncExportImageNotice();
+    drawNow();
+    if (deferredImageRevokes.length) {
+      window.setTimeout(() => { for (const url of deferredImageRevokes) URL.revokeObjectURL(url); }, 0);
+    }
+    // K：逐项 bindImageFile 之后，仍没有 binding 的 image 节点（broken 已建 binding，不算 K）。
+    let stillMissing = 0;
+    for (const node of state.project.nodes) {
+      if (node?.kind === "image" && !state.imageBindings.get(node.assetId)) stillMissing += 1;
+    }
+    const importedCount = result.manifest.assets.length;
+    toast(`带图项目包已打开《${state.project.title || "未命名安科"}》：随包导入 ${importedCount} 张，本机缓存恢复 ${restoredFromCache} 张，仍缺 ${stillMissing} 张。`, "success");
+    if (result.warnings.length > 0) {
+      const shown = result.warnings.slice(0, 3).join("；");
+      toast(`带图项目包导入提示：${shown}${result.warnings.length > 3 ? "；……" : ""}（共 ${result.warnings.length} 条）`, "warn");
+    }
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    toast(`带图项目包无法导入：${reason}`, "error");
+  } finally {
+    state.bundleImportBusy = false;
+    if (button) {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+    }
+  }
+}
+
 function downloadProjectJson() {
   const name = (state.project.title || "未命名安科").replace(/[\\/:*?"<>|]/g, " ").trim() || "未命名安科";
   const blob = new Blob([JSON.stringify(state.project, null, 2)], { type: "application/json;charset=utf-8" });
@@ -1539,7 +1622,7 @@ function downloadProjectJson() {
  */
 async function downloadProjectBundle() {
   const projectJson = JSON.stringify(state.project, null, 2);
-  if (state.bundleBusy) return;
+  if (state.bundleBusy || state.bundleImportBusy) return;
   let plan;
   let createdAt;
   try {
@@ -1805,6 +1888,12 @@ function bindEvents() {
     const file = event.target.files?.[0];
     event.target.value = "";
     await handleProjectFile(file);
+  });
+  $("#openBundleButton").addEventListener("click", () => $("#bundleInput").click());
+  $("#bundleInput").addEventListener("change", async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    await handleBundleFile(file);
   });
   $("#sampleButton").addEventListener("click", () => {
     if (!askDiscardEdits("载入原创示例《雾港夜班邮局》")) return;
