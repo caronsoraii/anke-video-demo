@@ -4,6 +4,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { createNgaLinkManager } from "./server-nga-link.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_ROOT = path.resolve(HERE, "..");
@@ -15,6 +16,8 @@ const EXPORT_BODY_LIMIT = 160 * 1024 * 1024;
 export const NGA_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
 export const NGA_IMAGE_DEFAULT_TIMEOUT_MS = 15000;
 export const NGA_IMAGE_MAX_CONCURRENT = 2;
+// W8：链接导入 API 只收小 JSON；不提供任意 URL/host/路径参数。
+const NGA_LINK_REQUEST_LIMIT = 16 * 1024;
 const NGA_IMAGE_HOST = "img.nga.cn";
 const NGA_IMAGE_MAX_REDIRECTS = 3;
 const NGA_IMAGE_MAX_URL_LENGTH = 2048;
@@ -188,6 +191,86 @@ export function createDemoServer(options = {}) {
   const injectedTimeout = Number(options.testOnlyNgaImageTimeoutMs);
   const ngaImageTimeoutMs = Number.isFinite(injectedTimeout) && injectedTimeout > 0 ? injectedTimeout : NGA_IMAGE_DEFAULT_TIMEOUT_MS;
   let ngaImageActive = 0;
+  const ngaLink = createNgaLinkManager({
+    testOnlyNgaLinkProfileDir: options.testOnlyNgaLinkProfileDir,
+    testOnlyNgaLinkAcquirePage: options.testOnlyNgaLinkAcquirePage,
+    testOnlyNgaLinkOpenBrowser: options.testOnlyNgaLinkOpenBrowser,
+    testOnlyNgaLinkCloseBrowser: options.testOnlyNgaLinkCloseBrowser,
+    testOnlyNgaLinkPageTimeoutMs: options.testOnlyNgaLinkPageTimeoutMs,
+    testOnlyNgaLinkMinGapMs: options.testOnlyNgaLinkMinGapMs,
+    testOnlyNgaLinkPollMs: options.testOnlyNgaLinkPollMs,
+    testOnlyNgaLinkStablePolls: options.testOnlyNgaLinkStablePolls,
+    testOnlyNgaLinkChromePath: options.testOnlyNgaLinkChromePath,
+    ...(options.testOnlyNgaLinkChromium ? { chromium: options.testOnlyNgaLinkChromium } : {})
+  });
+
+  const NGA_LINK_JOB_ID = /^[0-9a-f]{16,32}$/;
+
+  function sendNgaLinkResult(res, result) {
+    if (!result || typeof result !== "object") return sendJson(res, 500, { ok: false, error: "链接导入服务返回了无效结果。" });
+    const { status, ...body } = result;
+    return sendJson(res, Number.isInteger(status) ? status : 200, body);
+  }
+
+  async function readNgaLinkJson(req) {
+    const contentType = String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+    if (contentType !== "application/json") {
+      return { ok: false, status: 415, error: "链接导入 API 只接受 application/json 请求。" };
+    }
+    const declaredLength = Number(req.headers["content-length"]);
+    if (Number.isFinite(declaredLength) && declaredLength > NGA_LINK_REQUEST_LIMIT) {
+      return { ok: false, status: 413, error: "链接导入请求的数据过大。" };
+    }
+    let raw;
+    try {
+      raw = await readBody(req, NGA_LINK_REQUEST_LIMIT);
+    } catch {
+      return { ok: false, status: 400, error: "链接导入请求的数据无法读取或过大。" };
+    }
+    let data;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      return { ok: false, status: 400, error: "链接导入请求体必须是 JSON。" };
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      return { ok: false, status: 400, error: "链接导入请求体必须是 JSON 对象。" };
+    }
+    return { ok: true, data };
+  }
+
+  function validJobId(value) {
+    return typeof value === "string" && NGA_LINK_JOB_ID.test(value);
+  }
+
+  async function handleNgaLinkRoute(req, res, parsed) {
+    if (!hasSameOriginEvidence(req)) {
+      return sendJson(res, 403, { ok: false, error: "无法确认同源请求（缺少同源证据或来自其他站点）；请从本页面重试。" });
+    }
+    const sub = parsed.pathname.slice("/api/nga-link/".length);
+    if (sub === "status") {
+      if (req.method !== "GET") return sendJson(res, 405, { ok: false, error: "查询链接导入状态只支持 GET" });
+      const ids = parsed.searchParams.getAll("jobId");
+      if (ids.length !== 1 || !validJobId(ids[0])) return sendJson(res, 400, { ok: false, error: "缺少或无效的 jobId。" });
+      for (const key of parsed.searchParams.keys()) {
+        if (key !== "jobId") return sendJson(res, 400, { ok: false, error: "链接导入查询不接受 jobId 以外的参数。" });
+      }
+      return sendNgaLinkResult(res, ngaLink.jobStatus(ids[0]));
+    }
+    const allowed = new Set(["start", "next", "cancel", "browser/open", "browser/clear"]);
+    if (!allowed.has(sub)) return sendJson(res, 404, { ok: false, error: "找不到链接导入接口。" });
+    if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "链接导入接口只支持 POST JSON" });
+    const body = await readNgaLinkJson(req);
+    if (!body.ok) return sendJson(res, body.status, { ok: false, error: body.error });
+    if (sub === "start") {
+      return sendNgaLinkResult(res, ngaLink.startJob({ url: body.data.url, startPage: body.data.startPage, endPage: body.data.endPage }));
+    }
+    if (sub === "browser/open") return sendNgaLinkResult(res, await ngaLink.openLoginBrowser());
+    if (sub === "browser/clear") return sendNgaLinkResult(res, await ngaLink.clearLoginBrowser());
+    if (!validJobId(body.data.jobId)) return sendJson(res, 400, { ok: false, error: "缺少或无效的 jobId。" });
+    if (sub === "cancel") return sendNgaLinkResult(res, ngaLink.cancelJob(body.data.jobId));
+    return sendNgaLinkResult(res, await ngaLink.nextPage(body.data.jobId));
+  }
 
   async function proxyNgaImage(req, res, parsed) {
     if (!hasSameOriginEvidence(req)) {
@@ -467,6 +550,7 @@ export function createDemoServer(options = {}) {
     try {
       const parsed = new URL(req.url, "http://127.0.0.1");
       const pathname = parsed.pathname;
+      if (pathname.startsWith("/api/nga-link/")) return await handleNgaLinkRoute(req, res, parsed);
       if (pathname === "/api/nga-image") {
         if (req.method !== "GET") return sendJson(res, 405, { ok: false, error: "拉取正文图片代理只支持 GET" });
         return await proxyNgaImage(req, res, parsed);

@@ -444,6 +444,29 @@ button:disabled { cursor: not-allowed; }
 #exportVideo { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: 11px; background: #030b12; border: 1px solid rgba(233, 233, 216, 0.15); margin-top: 15px; }
 .export-error-detail { padding: 12px 14px; border-radius: 10px; border: 1px solid rgba(255, 129, 112, 0.2); background: rgba(255, 112, 96, 0.06); color: #ffb5a3; font-size: 12px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
 
+/* W8：链接导入对话框（复用弹窗外观；旧导出弹窗的 id/类/行为不变）。 */
+.link-import-dialog { width: min(640px, 100%); max-height: calc(100vh - 40px); overflow-y: auto; }
+.link-import-dialog .export-lead { margin-bottom: 14px; }
+.link-import-field { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; color: #a8bfc9; font-size: 11px; letter-spacing: 0.4px; }
+.link-import-field input { width: 100%; height: 38px; padding: 0 11px; border: 1px solid rgba(218, 232, 232, 0.135); border-radius: 9px; background: #0b1722; color: #eef0e7; font-size: 13px; outline: none; }
+.link-import-field input:hover { border-color: rgba(229, 214, 186, 0.26); }
+.link-import-field input:focus { border-color: rgba(255, 185, 113, 0.58); background: #0b1824; }
+.link-import-field input:disabled { opacity: 0.55; cursor: progress; }
+.link-import-note { margin: 7px 0 0; color: #7e98a7; font-size: 11px; line-height: 1.75; }
+.link-import-author-note { padding: 8px 11px; border: 1px solid rgba(255, 194, 118, 0.18); border-radius: 9px; background: rgba(255, 176, 100, 0.045); color: #c4ac88; }
+.link-import-author-note.is-author-mode { border-color: rgba(255, 194, 118, 0.42); background: rgba(255, 176, 100, 0.11); color: #ffd3a0; }
+.link-import-range { display: grid; grid-template-columns: 130px 130px 1fr; gap: 12px; align-items: end; }
+.link-import-range .link-import-field { margin-top: 10px; }
+.link-import-range-hint { padding-bottom: 10px; color: #7e98a7; font-size: 11px; line-height: 1.6; }
+.link-import-login { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 13px; }
+.link-import-login .link-import-note { flex: 1 1 100%; margin-top: 0; }
+.link-import-note.is-error { color: #ffb5a3; }
+.link-import-login .button-small:disabled { opacity: 0.45; cursor: progress; }
+.link-import-progress { margin-top: 15px; min-height: 44px; padding: 11px 13px; border: 1px solid rgba(215, 234, 232, 0.11); border-radius: 10px; background: rgba(6, 17, 27, 0.38); color: #c6d6d9; font-size: 12px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
+.link-import-progress.is-error { border-color: rgba(255, 129, 112, 0.34); color: #ffb5a3; background: rgba(255, 112, 96, 0.06); }
+.link-import-progress.is-success { border-color: rgba(125, 221, 189, 0.32); color: #a8e4d2; }
+.link-import-dialog #linkImportSubmitButton:disabled { opacity: 0.5; cursor: progress; }
+
 @keyframes toastIn { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes toastOut { to { opacity: 0; transform: translateY(6px); } }
 @keyframes modalIn { from { opacity: 0; transform: translateY(12px) scale(0.982); } to { opacity: 1; transform: translateY(0) scale(1); } }

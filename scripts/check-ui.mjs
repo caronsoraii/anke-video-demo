@@ -73,9 +73,71 @@ async function w7hMockFetch(url, init = {}) {
     headers: { "Content-Type": "image/png", "Content-Length": String(SELF_MADE_PNG.length) }
   });
 }
+// W8：给本地链接导入注入 fake CDP page（合成 HTML，真正的 Chrome 页面只用于 DOMParser/evaluate）；
+// 不连接 9333、不启动登录浏览器、不访问真实 NGA，登录资料用注入的临时目录。
+const w8ProfileRoot = fs.mkdtempSync(path.join(os.tmpdir(), "dice-reel-nga-profile-"));
+const w8ProfileDir = path.join(w8ProfileRoot, "骰幕", "nga-browser-profile");
+let w8MockPage = null;
+const w8Mock = {
+  gotos: [],
+  acquired: 0,
+  released: 0,
+  handler: null,
+  openCalls: 0,
+  closeCalls: 0,
+  async acquirePage() {
+    w8Mock.acquired += 1;
+    let current = null;
+    const page = {
+      async goto(url, options) {
+        const at = Date.now();
+        const spec = (w8Mock.handler ? await w8Mock.handler(url, w8Mock.gotos.length, options) : null) || {};
+        w8Mock.gotos.push({ url, at });
+        if (spec.gotoError) throw new Error(spec.gotoError);
+        if (w8MockPage) await w8MockPage.setContent(spec.html ?? "<html><body></body></html>", { waitUntil: "domcontentloaded" });
+        current = { url, spec };
+        return { status: () => spec.status ?? 200 };
+      },
+      url() {
+        if (!current) return "about:blank";
+        if (current.spec.finalUrl) return current.spec.finalUrl;
+        return current.spec.appendRand === false ? current.url : `${current.url}&rand=424242`;
+      },
+      evaluate: async (fn, arg) => {
+        const result = await w8MockPage.evaluate(fn, arg);
+        if (result && typeof result === "object" && "host" in result) {
+          let host = "";
+          try { host = current ? new URL(current.spec.finalUrl || current.url).hostname : ""; } catch {}
+          return { ...result, host };
+        }
+        return result;
+      },
+      content: () => w8MockPage.content(),
+      close: async () => {}
+    };
+    return { page, release: async () => { w8Mock.released += 1; } };
+  }
+};
 const oldExports = sweep(exportsDir);
 const oldJobs = sweep(jobsDir);
-const server = createDemoServer({ root, testOnlyNgaImageFetch: w7hMockFetch, testOnlyNgaImageTimeoutMs: 5000 });
+const server = createDemoServer({
+  root,
+  testOnlyNgaImageFetch: w7hMockFetch,
+  testOnlyNgaImageTimeoutMs: 5000,
+  testOnlyNgaLinkAcquirePage: w8Mock.acquirePage,
+  testOnlyNgaLinkProfileDir: w8ProfileDir,
+  testOnlyNgaLinkOpenBrowser: async () => {
+    w8Mock.openCalls += 1;
+    return { ok: true, message: "自检模拟：已打开骰幕专用登录浏览器，请在该窗口手动登录 NGA。" };
+  },
+  testOnlyNgaLinkCloseBrowser: async () => {
+    w8Mock.closeCalls += 1;
+    return { ok: true };
+  },
+  testOnlyNgaLinkMinGapMs: 0,
+  testOnlyNgaLinkPollMs: 15,
+  testOnlyNgaLinkPageTimeoutMs: 1200
+});
 await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
 const origin = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({ headless: true, executablePath: chrome, args: ["--hide-scrollbars"] });
@@ -96,7 +158,7 @@ async function ok(name, condition) {
 const hashCanvas = async () => crypto.createHash("sha256").update(await page.evaluate(() => document.querySelector("#previewCanvas").toDataURL())).digest("hex").slice(0, 16);
 const totalSeconds = async () => Number(await page.locator("#scrubber").getAttribute("max"));
 // W7d：直接读浏览器 IndexedDB 的 bindings store，验证缓存的持久化与清理。
-const readImageCacheRecords = () => page.evaluate(() => new Promise((resolve, reject) => {
+const readImageCacheRecords = (targetPage = page) => targetPage.evaluate(() => new Promise((resolve, reject) => {
   let request;
   try {
     request = indexedDB.open("dice-reel-image-bindings", 1);
@@ -1126,6 +1188,664 @@ ${w7hImgs}
       w7hMock.delayMs = 30;
       await w7hContext.close().catch(() => {});
     }
+  }
+  if (!withExport) {
+    // ================= W8 链接导入：全部合成 HTML / fake page，不访问真实 NGA、不连 9333 =================
+    const w8Context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const w8Page = await w8Context.newPage();
+    const w8ErrorsStart = errors.length;
+    const w8RealNgaRequests = [];
+    const watchW8Network = (target) => {
+      target.on("request", (request) => {
+        try {
+          const host = new URL(request.url()).hostname;
+          if (host === "nga.cn" || host.endsWith(".nga.cn") || host === "nga.178.com" || host.endsWith(".nga.178.com")) {
+            w8RealNgaRequests.push(request.url());
+          }
+        } catch {}
+      });
+    };
+    watchW8Network(w8Context);
+    w8Page.on("pageerror", (error) => errors.push(error.message));
+    w8Page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+    const w8ImageRequests = [];
+    w8Page.on("request", (request) => { if (request.url().includes("/api/nga-image")) w8ImageRequests.push(request.url()); });
+    const w8Dialogs = [];
+    let w8DialogAction = "accept";
+    w8Page.on("dialog", async (dialog) => {
+      w8Dialogs.push(dialog.message());
+      if (w8DialogAction === "dismiss") await dialog.dismiss();
+      else await dialog.accept();
+    });
+    const w8ParseContext = await browser.newContext();
+    watchW8Network(w8ParseContext);
+    await w8ParseContext.route("**/*", (route) => route.abort());
+    const w8ParsePage = await w8ParseContext.newPage();
+    w8MockPage = w8ParsePage;
+    await w8Page.goto(origin + "/", { waitUntil: "networkidle" });
+    await w8Page.waitForTimeout(400);
+
+    const w8Esc = (value) => String(value ?? "").replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
+    const w8NgaImg = (name) => `<img src="about:blank" data-srclazy="https://img.nga.cn/w8/${name}.png" data-nw="120" data-nh="80" alt="${w8Esc(name)}">`;
+    const w8NgaPost = ({ index, uid = 900001, body = "", firstAuthor = "", extraAuthor = "被引用者甲" }) => `<table class="forumbox postbox"><tbody><tr><td><a href="https://bbs.nga.cn/nuke.php?func=ucp&amp;uid=${uid}" class="userlink author b nobr">${w8Esc(firstAuthor)}</a>${extraAuthor ? `<a href="https://bbs.nga.cn/nuke.php?func=ucp&amp;uid=999999" class="userlink author b nobr">${w8Esc(extraAuthor)}</a>` : ""}<a href="#${index}" class="small_colored_text_btn">#${index}</a></td><td><span id="postcontentandsubject${index}"><span id="postcontent${index}" class="postcontent ubbcode">${body}</span></span></td></tr></tbody></table>`;
+    const w8NgaHtml = ({ title = "合成 W8 帖子 NGA玩家社区", posts = [], extra = "" }) => `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${w8Esc(title)}</title></head><body><nav>上一页 下一页</nav>${posts.join("")}${extra}<footer>页脚不进正文</footer></body></html>`;
+    const w8EmptyHtml = () => w8NgaHtml({ title: "提示 NGA玩家社区", posts: [] });
+    const w8SetMock = (handler) => { w8Mock.handler = handler; w8Mock.gotos.length = 0; };
+    const w8Detail = (url) => {
+      const parsed = new URL(url);
+      return { page: parsed.searchParams.get("page"), authorid: parsed.searchParams.get("authorid") };
+    };
+    // 页面求页面状态需要的 fake 行为：goto 后真实 setContent 到这里，evaluate/content 都走真实 DOM。
+    const w8OpenDialog = async () => {
+      if (await w8Page.locator("#linkImportDialog").isHidden()) await w8Page.locator("#linkImportButton").click();
+      await w8Page.waitForFunction(() => document.querySelector("#linkImportDialog")?.hidden === false, undefined, { timeout: 3000 });
+    };
+    const w8Submit = async ({ url, startPage, endPage }) => {
+      await w8OpenDialog();
+      await w8Page.locator("#linkImportUrl").fill(url);
+      await w8Page.locator("#linkImportStartPage").fill(String(startPage));
+      await w8Page.locator("#linkImportEndPage").fill(String(endPage));
+      await w8Page.locator("#linkImportSubmitButton").click();
+    };
+    const w8WaitSuccess = async (timeout = 8000) => {
+      await w8Page.waitForFunction(() => document.querySelector("#linkImportDialog")?.hidden === true, undefined, { timeout });
+      await w8Page.waitForTimeout(380);
+    };
+    const w8WaitFailure = async (timeout = 8000) => {
+      await w8Page.waitForFunction(() => (document.querySelector("#linkImportProgress")?.textContent || "").includes("导入失败"), undefined, { timeout });
+      await w8Page.waitForTimeout(120);
+      return await w8Page.locator("#linkImportProgress").innerText();
+    };
+    const w8CanvasHashOf = async (targetPage = w8Page) => crypto.createHash("sha256")
+      .update(await targetPage.evaluate(() => document.querySelector("#previewCanvas").toDataURL())).digest("hex");
+    const w8SnapshotOf = async (targetPage = w8Page) => ({
+      source: await targetPage.locator("#sourceInput").inputValue(),
+      headTitle: await targetPage.locator("#headerTitle").innerText(),
+      docTitle: await targetPage.title(),
+      stored: await targetPage.evaluate(() => localStorage.getItem("dice-reel-demo-project-v1")),
+      stats: await targetPage.locator("#sourceStats").innerText(),
+      evidence: await targetPage.locator("#evidenceList").innerText(),
+      imageCount: await targetPage.locator("#imageBindCount").innerText(),
+      imageList: await targetPage.locator("#imageBindList").innerHTML(),
+      records: await readImageCacheRecords(targetPage),
+      canvas: await w8CanvasHashOf(targetPage)
+    });
+    const w8ClearToasts = () => w8Page.evaluate(() => { document.querySelector("#toastStack").innerHTML = ""; });
+    const w8ToastText = () => w8Page.locator("#toastStack").innerText();
+
+    const w8Entry = await w8Page.evaluate(() => {
+      const dialog = document.querySelector("#linkImportDialog");
+      const ids = ["linkImportUrl", "linkImportStartPage", "linkImportEndPage", "linkImportSubmitButton", "linkImportCancelButton", "linkImportProgress", "ngaBrowserOpenButton", "ngaBrowserClearButton"];
+      return {
+        importText: document.querySelector("#importButton")?.textContent?.trim(),
+        linkText: document.querySelector("#linkImportButton")?.textContent?.trim(),
+        topLine: document.querySelector(".editor-topline")?.innerText || "",
+        inputAria: document.querySelector("#sourceInput")?.getAttribute("aria-label") || "",
+        dialogHidden: dialog?.hidden,
+        idsPresent: ids.every((id) => !!document.getElementById(id)),
+        progressRole: document.querySelector("#linkImportProgress")?.getAttribute("role"),
+        progressLive: document.querySelector("#linkImportProgress")?.getAttribute("aria-live"),
+        dialogModal: dialog?.querySelector('[role="dialog"]')?.getAttribute("aria-modal"),
+        hasAllOption: /全部作者页|全帖|全部页/.test(dialog?.innerText || "")
+      };
+    });
+    await w8Page.locator("#linkImportButton").click();
+    await w8Page.waitForFunction(() => document.querySelector("#linkImportDialog")?.hidden === false, undefined, { timeout: 3000 });
+    const w8Opened = await w8Page.evaluate(() => ({
+      activeId: document.activeElement?.id || "",
+      dialogVisible: document.querySelector("#linkImportDialog")?.hidden === false,
+      title: document.querySelector("#linkImportTitle")?.innerText || "",
+      hint: document.querySelector("#linkImportAuthorHint")?.innerText || ""
+    }));
+    await ok("W8 三入口与对话框：链接导入按钮打开独立 dialog；旧「文件导入」文案/原文区可见「文本导入」；控件 id、role=status、aria、提示齐全且无「全部」选项",
+      w8Entry.importText === "文件导入" && w8Entry.linkText === "链接导入" &&
+      w8Entry.topLine.includes("文本导入") && w8Entry.inputAria.includes("文本导入") &&
+      w8Entry.dialogHidden === true && w8Entry.idsPresent === true &&
+      w8Entry.progressRole === "status" && w8Entry.progressLive === "polite" &&
+      w8Entry.dialogModal === "true" && w8Entry.hasAllOption === false &&
+      w8Opened.dialogVisible === true && w8Opened.activeId === "linkImportUrl" &&
+      w8Opened.title.includes("NGA") && w8Opened.hint.includes("作者页") && w8Opened.hint.includes("不是原帖楼号"));
+
+    // URL/范围前置校验：不请求、不建任务；URL page 只预填，手工起止覆盖它；authorid 提示可见。
+    const w8BeforeValidationGotos = w8Mock.gotos.length;
+    await w8Page.locator("#linkImportUrl").fill("https://bbs.nga.cn/read.php?tid=555&page=8&rand=123");
+    await w8Page.waitForTimeout(60);
+    const w8Prefill = [await w8Page.locator("#linkImportStartPage").inputValue(), await w8Page.locator("#linkImportEndPage").inputValue()];
+    await w8Page.locator("#linkImportUrl").fill("https://evil.test/read.php?tid=1");
+    await w8Page.locator("#linkImportStartPage").fill("1");
+    await w8Page.locator("#linkImportEndPage").fill("1");
+    await w8Page.locator("#linkImportSubmitButton").click();
+    await w8Page.waitForFunction(() => (document.querySelector("#linkImportProgress")?.textContent || "").includes("bbs.nga.cn"), undefined, { timeout: 3000 });
+    const w8BadUrlText = await w8Page.locator("#linkImportProgress").innerText();
+    await w8Page.locator("#linkImportUrl").fill("https://bbs.nga.cn/read.php?tid=555&page=8&rand=123");
+    await w8Page.locator("#linkImportStartPage").fill("3");
+    await w8Page.locator("#linkImportEndPage").fill("2");
+    await w8Page.locator("#linkImportSubmitButton").click();
+    await w8Page.waitForFunction(() => (document.querySelector("#linkImportProgress")?.textContent || "").includes("起始页不能大于结束页"), undefined, { timeout: 3000 });
+    const w8BadRangeText = await w8Page.locator("#linkImportProgress").innerText();
+    await w8Page.locator("#linkImportStartPage").fill("1");
+    await w8Page.locator("#linkImportEndPage").fill("21");
+    await w8Page.locator("#linkImportSubmitButton").click();
+    await w8Page.waitForFunction(() => (document.querySelector("#linkImportProgress")?.textContent || "").includes("20 页"), undefined, { timeout: 3000 });
+    const w8TooManyText = await w8Page.locator("#linkImportProgress").innerText();
+    await w8Page.locator("#linkImportUrl").fill("https://bbs.nga.cn/read.php?tid=555&authorid=900001&page=7&rand=999");
+    await w8Page.waitForTimeout(80);
+    const w8AuthorMode = await w8Page.evaluate(() => ({
+      hint: document.querySelector("#linkImportAuthorHint")?.innerText || "",
+      authorClass: document.querySelector("#linkImportAuthorHint")?.classList.contains("is-author-mode") === true,
+      start: document.querySelector("#linkImportStartPage")?.value,
+      end: document.querySelector("#linkImportEndPage")?.value
+    }));
+    await ok("W8 URL/范围校验：非法 URL、start>end、21 页均可读拒绝且零请求；page 只预填且手工值不被覆盖；authorid 提示可见",
+      w8BadUrlText.includes("bbs.nga.cn") && w8Prefill[0] === "8" && w8Prefill[1] === "8" &&
+      w8BadRangeText.includes("起始页不能大于结束页") && w8TooManyText.includes("20 页") &&
+      w8AuthorMode.authorClass === true && w8AuthorMode.hint.includes("authorid") &&
+      w8AuthorMode.hint.includes("作者页序") && w8AuthorMode.hint.includes("不是原帖楼号") &&
+      w8AuthorMode.start === "1" && w8AuthorMode.end === "21" &&
+      w8Mock.gotos.length === w8BeforeValidationGotos && w8Mock.gotos.length === 0);
+
+    // extractBlocks 的浏览器 DOM 路径：expectedUid/imageStart/author 回退/#0 UID 不一致硬错/旧错误保持。
+    const w8ExHtml = {
+      p1: w8NgaHtml({ title: "合成提取页1 NGA玩家社区", posts: [
+        w8NgaPost({ index: 0, uid: 900001, body: `主楼文字${w8NgaImg("ex-a")}后续` }),
+        w8NgaPost({ index: 1, uid: 900002, body: "读者回复不应出现" }),
+        w8NgaPost({ index: 6, uid: 900001, body: w8NgaImg("ex-b") })
+      ] }),
+      p2: w8NgaHtml({ title: "合成提取页2", posts: [
+        w8NgaPost({ index: 20, uid: 900001, body: `二十楼文字${w8NgaImg("ex-c")}尾` }),
+        w8NgaPost({ index: 21, uid: 900001, body: w8NgaImg("ex-d") })
+      ] }),
+      noMain: w8NgaHtml({ title: "无主楼 NGA玩家社区", posts: [
+        w8NgaPost({ index: 20, uid: 900001, body: "无主楼页的楼主楼" }),
+        w8NgaPost({ index: 21, uid: 900002, body: "无主楼页的读者楼" })
+      ] }),
+      mismatch: w8NgaHtml({ title: "UID 不符 NGA玩家社区", posts: [
+        w8NgaPost({ index: 0, uid: 900001, body: "主楼 UID 是 900001" })
+      ] })
+    };
+    const w8Ex = await w8Page.evaluate(async ({ htmls }) => {
+      const mod = await import(location.origin + "/src/core/html-blocks.js");
+      const parse = (html) => new DOMParser().parseFromString(html, "text/html");
+      const e1 = mod.extractBlocks(parse(htmls.p1));
+      const noMain = mod.extractBlocks(parse(htmls.noMain));
+      const noMainExpected = mod.extractBlocks(parse(htmls.noMain), { expectedUid: "900001" });
+      const mismatch = mod.extractBlocks(parse(htmls.mismatch), { expectedUid: "900002" });
+      const imagesOf = (blocks) => blocks.filter((block) => block.type === "image");
+      const textsOf = (blocks) => blocks.filter((block) => block.type === "text").map((block) => block.text).join("|");
+      const e2 = mod.extractBlocks(parse(htmls.p2), { expectedUid: "900001", imageStart: imagesOf(e1.blocks).length });
+      const mergedBlocks = [...e1.blocks, ...e2.blocks];
+      const mergedFloors = [...e1.floors, ...e2.floors];
+      const linear = mod.linearize(mergedBlocks, mergedFloors, { rejectDuplicateFloors: true });
+      const strictDup = mod.linearize(
+        [{ type: "text", floor: 1, text: "甲" }, { type: "text", floor: 1, text: "乙" }],
+        [{ index: 1, author: null }, { index: 1, author: null }],
+        { rejectDuplicateFloors: true }
+      );
+      return {
+        e1Error: e1.error ?? null,
+        e1Floors: e1.floors.map((floor) => [floor.index, floor.author]),
+        e1MainUid: e1.mainUid ?? null,
+        e1Text: textsOf(e1.blocks),
+        e1Images: imagesOf(e1.blocks).map((block) => block.src),
+        noMainError: noMain.error ?? null,
+        noMainFloors: noMain.floors.length,
+        noMainExpectedError: noMainExpected.error ?? null,
+        noMainExpectedFloors: noMainExpected.floors.map((floor) => [floor.index, floor.author]),
+        noMainExpectedText: textsOf(noMainExpected.blocks),
+        mismatchError: mismatch.error ?? null,
+        mismatchFloors: mismatch.floors.length,
+        mismatchBlocks: mismatch.blocks.length,
+        e2Text: textsOf(e2.blocks),
+        e2Floors: e2.floors.map((floor) => [floor.index, floor.author]),
+        linearError: linear.error ?? null,
+        linearIds: (linear.assets || []).map((asset) => asset.id),
+        linearFloors: (linear.floors || []).map((floor) => floor.index),
+        linearText: linear.text || "",
+        linearOffsetsOk: (linear.assets || []).every((asset) => {
+          const placeholder = `{{img:${asset.id}}}`;
+          return linear.text.slice(asset.origin.offset, asset.origin.offset + placeholder.length) === placeholder;
+        }),
+        linearOriginFloors: (linear.assets || []).map((asset) => asset.origin.floor),
+        strictDupError: strictDup.error ?? null
+      };
+    }, { htmls: w8ExHtml });
+    await ok("W8 extractBlocks 向后兼容：无 options 仍主楼 #0、空 author 回退 UID:<uid> 不取后续引用者；无 #0 旧错误逐字保留",
+      w8Ex.e1Error === null && JSON.stringify(w8Ex.e1Floors) === JSON.stringify([[0, "UID:900001"], [6, "UID:900001"]]) &&
+      w8Ex.e1MainUid === "900001" && w8Ex.e1Text.includes("主楼文字{{img:001}}后续") && !w8Ex.e1Text.includes("读者回复不应出现") &&
+      w8Ex.e1Images.length === 2 && w8Ex.noMainError === "未找到主楼（#0），无法确认楼主，请保存含第 1 楼的页面" &&
+      w8Ex.noMainFloors === 0);
+    await ok("W8 extractBlocks expectedUid：无 #0 的第2页按 UID 过滤；#0 UID 与 expectedUid 不一致硬错；author 仍 UID 回退",
+      w8Ex.noMainExpectedError === null && JSON.stringify(w8Ex.noMainExpectedFloors) === JSON.stringify([[20, "UID:900001"]]) &&
+      w8Ex.noMainExpectedText.includes("无主楼页的楼主楼") && !w8Ex.noMainExpectedText.includes("无主楼页的读者楼") &&
+      typeof w8Ex.mismatchError === "string" && w8Ex.mismatchError.includes("UID") &&
+      w8Ex.mismatchFloors === 0 && w8Ex.mismatchBlocks === 0 &&
+      JSON.stringify(w8Ex.e2Floors) === JSON.stringify([[20, "UID:900001"], [21, "UID:900001"]]));
+    await ok("W8 imageStart↔占位↔assets↔offset：跨页占位 003/004 全局连续、一次 linearize 后 id/offset/floor 全对应；重复 floor.index 严格模式硬拒",
+      w8Ex.e2Text.includes("二十楼文字{{img:003}}尾") &&
+      w8Ex.linearError === null && JSON.stringify(w8Ex.linearIds) === JSON.stringify(["001", "002", "003", "004"]) &&
+      JSON.stringify(w8Ex.linearFloors) === JSON.stringify([0, 6, 20, 21]) &&
+      w8Ex.linearText.includes("主楼文字{{img:001}}后续") && w8Ex.linearText.includes("二十楼文字{{img:003}}尾") &&
+      w8Ex.linearOffsetsOk === true && JSON.stringify(w8Ex.linearOriginFloors) === JSON.stringify([0, 6, 20, 21]) &&
+      typeof w8Ex.strictDupError === "string" && w8Ex.strictDupError.includes("楼层号重复"));
+
+    // 登录浏览器按钮：打开/退出并清除；确认/dismiss；只删注入的测试目录，兄弟文件不动。
+    fs.mkdirSync(w8ProfileDir, { recursive: true });
+    fs.writeFileSync(path.join(w8ProfileDir, "Cookies"), "合成测试登录资料（不是真实 Cookie）");
+    const w8Sibling = path.join(w8ProfileRoot, "骰幕", "w8-sibling-keep.txt");
+    fs.writeFileSync(w8Sibling, "w8 其它文件必须保留");
+    await w8Page.locator("#ngaBrowserOpenButton").click();
+    await w8Page.waitForFunction(() => (document.querySelector("#ngaBrowserStatus")?.textContent || "").includes("自检模拟：已打开"), undefined, { timeout: 3000 });
+    const w8OpenStatus = await w8Page.locator("#ngaBrowserStatus").innerText();
+    w8DialogAction = "dismiss";
+    const w8CloseCallsBefore = w8Mock.closeCalls;
+    await w8Page.locator("#ngaBrowserClearButton").click();
+    await w8Page.waitForTimeout(150);
+    const w8DismissClear = { closeCalls: w8Mock.closeCalls, dirExists: fs.existsSync(w8ProfileDir), dialogs: w8Dialogs.length };
+    w8DialogAction = "accept";
+    await w8Page.locator("#ngaBrowserClearButton").click();
+    await w8Page.waitForFunction(() => (document.querySelector("#ngaBrowserStatus")?.textContent || "").includes("已退出骰幕专用登录浏览器"), undefined, { timeout: 5000 });
+    await w8Page.waitForTimeout(100);
+    const w8Cleared = {
+      dirExists: fs.existsSync(w8ProfileDir),
+      sibling: fs.existsSync(w8Sibling) ? fs.readFileSync(w8Sibling, "utf8") : "",
+      closeCalls: w8Mock.closeCalls,
+      lastDialog: w8Dialogs[w8Dialogs.length - 1] || ""
+    };
+    await ok("W8 登录浏览器：打开按钮调同源 API 显示提示；清除登录必须 confirm（dismiss 不删/不关），accept 后仅删注入的临时 profile 目录、兄弟文件不动",
+      w8OpenStatus.includes("自检模拟：已打开") && w8Mock.openCalls === 1 &&
+      w8DismissClear.closeCalls === w8CloseCallsBefore && w8DismissClear.dirExists === true &&
+      w8Cleared.closeCalls === w8CloseCallsBefore + 1 && w8Cleared.lastDialog.includes("退出并清除登录") &&
+      w8Cleared.lastDialog.includes("只删除骰幕专用登录资料目录") &&
+      w8Cleared.dirExists === false && w8Cleared.sibling === "w8 其它文件必须保留");
+
+    // 单页普通：完整 dialog → 进度 → 成功 → 关窗 toast → 不自动拉图。
+    const w8SingleHtml = w8NgaHtml({ title: "W8单页标题 NGA玩家社区", posts: [
+      w8NgaPost({ index: 0, uid: 900001, body: `单页楼主正文：年糕推门而入。<br>${w8NgaImg("single")}<br>` }),
+      w8NgaPost({ index: 1, uid: 900002, body: "单页读者不该出现。" })
+    ] });
+    w8SetMock((url) => {
+      const detail = w8Detail(url);
+      if (!detail.authorid && detail.page === "1") return { html: w8SingleHtml, appendRand: true };
+      return { html: w8EmptyHtml(), appendRand: true };
+    });
+    await w8ClearToasts();
+    await w8Submit({ url: "https://bbs.nga.cn/read.php?tid=555&page=1&rand=123", startPage: 1, endPage: 1 });
+    const w8SawBusy = await w8Page.locator("#linkImportSubmitButton").isDisabled();
+    await w8WaitSuccess();
+    const w8SingleToast = await w8ToastText();
+    const w8Single = await w8Page.evaluate(() => {
+      const stored = localStorage.getItem("dice-reel-demo-project-v1");
+      return {
+        source: document.querySelector("#sourceInput").value,
+        title: document.querySelector("#headerTitle").textContent.trim(),
+        stored,
+        dialogHidden: document.querySelector("#linkImportDialog").hidden,
+        submitDisabled: document.querySelector("#linkImportSubmitButton").disabled
+      };
+    });
+    const w8SingleStored = w8Single.stored ? JSON.parse(w8Single.stored) : null;
+    await ok("W8 单页普通成功：进度区/按钮进 busy，dialog 关闭；只导入楼主 1 楼 1 图，toast 楼数/图片数，不自动发 /api/nga-image 请求",
+      w8SawBusy === true && w8Single.dialogHidden === true && w8Single.submitDisabled === false &&
+      w8Single.title === "W8单页标题" && w8Single.source.includes("单页楼主正文") && !w8Single.source.includes("单页读者不该出现") &&
+      w8Single.source.includes("{{img:001}}") && w8SingleStored?.assets?.length === 1 && w8SingleStored.assets[0].id === "001" &&
+      w8SingleStored.assets[0].src === "https://img.nga.cn/w8/single.png" &&
+      w8SingleStored.nodes.some((node) => node.kind === "image" && node.assetId === "001") &&
+      w8SingleToast.includes("已导入 NGA 链接：1 楼、1 张正文图") &&
+      w8SingleToast.includes("检测到 1 张正文图（1 个不同地址）") &&
+      w8ImageRequests.length === 0 && w8Mock.gotos.length === 1 &&
+      w8Mock.gotos[0].url === "https://bbs.nga.cn/read.php?tid=555&page=1");
+
+    // 多页普通：其它读者过滤、页序=正文序、全局 imageStart 占位、W7h 检测提示（同 URL 去重）、不自动拉图。
+    const w8MultiP1 = w8NgaHtml({ title: "W8多页标题 NGA玩家社区", posts: [
+      w8NgaPost({ index: 0, uid: 900001, body: `第一页楼主开场。<br>${w8NgaImg("shared")}<br>` }),
+      w8NgaPost({ index: 1, uid: 900002, body: "第一页读者废话。" }),
+      w8NgaPost({ index: 6, uid: 900001, body: `第一页楼主六楼。<br>${w8NgaImg("shared")}<br>` })
+    ] });
+    const w8MultiP2 = w8NgaHtml({ title: "W8多页标题 第2页", posts: [
+      w8NgaPost({ index: 20, uid: 900001, body: `第二页楼主续写。<br>${w8NgaImg("shared")}<br>` }),
+      w8NgaPost({ index: 21, uid: 900002, body: "第二页读者废话。" })
+    ] });
+    w8SetMock((url) => {
+      const detail = w8Detail(url);
+      if (!detail.authorid && detail.page === "1") return { html: w8MultiP1, appendRand: true };
+      if (!detail.authorid && detail.page === "2") return { html: w8MultiP2, appendRand: true };
+      return { html: w8EmptyHtml(), appendRand: true };
+    });
+    await w8ClearToasts();
+    await w8Submit({ url: "https://bbs.nga.cn/read.php?tid=555&page=1", startPage: 1, endPage: 2 });
+    await w8WaitSuccess();
+    await w8Page.waitForTimeout(150);
+    const w8MultiToast = await w8ToastText();
+    const w8Multi = await w8Page.evaluate(() => {
+      const stored = JSON.parse(localStorage.getItem("dice-reel-demo-project-v1") || "null");
+      return {
+        source: document.querySelector("#sourceInput").value,
+        title: document.querySelector("#headerTitle").textContent.trim(),
+        assets: stored?.assets || [],
+        imageNodeCount: (stored?.nodes || []).filter((node) => node.kind === "image").length,
+        fetchVisible: !document.querySelector("#ngaImageFetchButton").hidden
+      };
+    });
+    const w8MultiOrder = ["第一页楼主开场", "第一页楼主六楼", "第二页楼主续写"]
+      .map((text) => w8Multi.source.indexOf(text));
+    await ok("W8 多页普通：只留楼主且页序=正文序；跨页 {{img:001/002/003}} 与 assets.ids 对应、同 URL 节点 3/去重 1；提示「检测到 3 张正文图（1 个不同地址）」且按钮需用户亲手点",
+      JSON.stringify(w8Mock.gotos.map((item) => item.url)) === JSON.stringify([
+        "https://bbs.nga.cn/read.php?tid=555&page=1",
+        "https://bbs.nga.cn/read.php?tid=555&page=2"
+      ]) &&
+      w8Multi.title === "W8多页标题" && w8MultiOrder.every((index, i) => index >= 0 && (i === 0 || index > w8MultiOrder[i - 1])) &&
+      !w8Multi.source.includes("第一页读者废话") && !w8Multi.source.includes("第二页读者废话") &&
+      w8Multi.source.includes("{{img:001}}") && w8Multi.source.includes("{{img:002}}") && w8Multi.source.includes("{{img:003}}") &&
+      !w8Multi.source.includes("{{img:004}}") &&
+      JSON.stringify(w8Multi.assets.map((asset) => asset.id)) === JSON.stringify(["001", "002", "003"]) &&
+      w8Multi.assets.every((asset) => asset.src === "https://img.nga.cn/w8/shared.png") && w8Multi.imageNodeCount === 3 &&
+      w8Multi.fetchVisible === true &&
+      w8MultiToast.includes("已导入 NGA 链接：3 楼、3 张正文图") &&
+      w8MultiToast.includes("检测到 3 张正文图（1 个不同地址）") &&
+      w8ImageRequests.length === 0);
+
+    // 普通范围不含 1：先取普通 page1 只确认 UID；确认页正文不进入候选。
+    const w8ConfirmOnlyHtml = w8NgaHtml({ title: "W8确认页标题 NGA玩家社区", posts: [
+      w8NgaPost({ index: 0, uid: 900001, body: "首页确认正文不该导入。" }),
+      w8NgaPost({ index: 1, uid: 900002, body: "首页读者不该导入。" })
+    ] });
+    const w8Page2OnlyHtml = w8NgaHtml({ title: "W8确认页标题 NGA玩家社区", posts: [
+      w8NgaPost({ index: 20, uid: 900001, body: "只导入第二页正文。" }),
+      w8NgaPost({ index: 21, uid: 900002, body: "第二页读者不该导入。" })
+    ] });
+    w8SetMock((url) => {
+      const detail = w8Detail(url);
+      if (!detail.authorid && detail.page === "1") return { html: w8ConfirmOnlyHtml, appendRand: true };
+      if (!detail.authorid && detail.page === "2") return { html: w8Page2OnlyHtml, appendRand: true };
+      return { html: w8EmptyHtml(), appendRand: true };
+    });
+    await w8ClearToasts();
+    await w8Submit({ url: "https://bbs.nga.cn/read.php?tid=555&page=1&rand=888", startPage: 2, endPage: 2 });
+    await w8WaitSuccess();
+    const w8OnlyToast = await w8ToastText();
+    const w8Only = await w8Page.evaluate(() => ({
+      source: document.querySelector("#sourceInput").value,
+      title: document.querySelector("#headerTitle").textContent.trim(),
+      fetchHidden: document.querySelector("#ngaImageFetchButton").hidden
+    }));
+    await ok("W8 普通范围不含 1：先取普通 page1 只为确认楼主 UID，该页正文不导入；正文只有第 2 页楼主 1 楼 0 图",
+      JSON.stringify(w8Mock.gotos.map((item) => item.url)) === JSON.stringify([
+        "https://bbs.nga.cn/read.php?tid=555&page=1",
+        "https://bbs.nga.cn/read.php?tid=555&page=2"
+      ]) &&
+      w8Only.source.includes("只导入第二页正文") && !w8Only.source.includes("首页确认正文不该导入") &&
+      !w8Only.source.includes("第二页读者不该导入") && w8Only.title === "W8确认页标题" &&
+      w8Only.fetchHidden === true && w8OnlyToast.includes("已导入 NGA 链接：1 楼、0 张正文图") &&
+      !w8OnlyToast.includes("检测到") && w8ImageRequests.length === 0);
+
+    // authorid 模式：先普通 page1 确认 UID；作者页按作者页序导入，不含普通 page1 正文。
+    const w8AuthorP1 = w8NgaHtml({ title: "W8作者页标题 NGA玩家社区", posts: [
+      w8NgaPost({ index: 0, uid: 900001, body: "普通页第1页楼主确认正文不该导入。" })
+    ] });
+    const w8AuthorP2 = w8NgaHtml({ title: "W8作者页标题 NGA玩家社区", posts: [
+      w8NgaPost({ index: 20, uid: 900001, body: `作者页第二页楼层正文。<br>${w8NgaImg("auth")}<br>` }),
+      w8NgaPost({ index: 21, uid: 900002, body: "作者页读者不该导入。" })
+    ] });
+    w8SetMock((url) => {
+      const detail = w8Detail(url);
+      if (detail.authorid === "900001" && detail.page === "2") return { html: w8AuthorP2, appendRand: true };
+      if (!detail.authorid && detail.page === "1") return { html: w8AuthorP1, appendRand: true };
+      return { html: w8EmptyHtml(), appendRand: true };
+    });
+    await w8ClearToasts();
+    await w8Submit({ url: "https://bbs.nga.cn/read.php?tid=555&authorid=900001&page=2&rand=777", startPage: 2, endPage: 2 });
+    await w8WaitSuccess();
+    const w8AuthorToast = await w8ToastText();
+    const w8Author = await w8Page.evaluate(() => ({
+      source: document.querySelector("#sourceInput").value,
+      title: document.querySelector("#headerTitle").textContent.trim(),
+      hint: document.querySelector("#linkImportAuthorHint").innerText
+    }));
+    await ok("W8 authorid 模式：先取不带 authorid 的普通 page1 确认 UID，再取 authorid&page=2；只导入作者页楼主，UI 提示「作者页序/不是原帖楼号」",
+      JSON.stringify(w8Mock.gotos.map((item) => item.url)) === JSON.stringify([
+        "https://bbs.nga.cn/read.php?tid=555&page=1",
+        "https://bbs.nga.cn/read.php?tid=555&authorid=900001&page=2"
+      ]) &&
+      w8Author.source.includes("作者页第二页楼层正文") && !w8Author.source.includes("普通页第1页楼主确认正文不该导入") &&
+      !w8Author.source.includes("作者页读者不该导入") && w8Author.title === "W8作者页标题" &&
+      w8Author.hint.includes("authorid") && w8Author.hint.includes("作者页序") && w8Author.hint.includes("不是原帖楼号") &&
+      w8AuthorToast.includes("已导入 NGA 链接：1 楼、1 张正文图") &&
+      w8AuthorToast.includes("检测到 1 张正文图（1 个不同地址）") && w8ImageRequests.length === 0);
+
+    await w8Page.waitForTimeout(350); // 等自动保存写入 localStorage 后再做失败快照。
+    const w8Snapshot = () => w8SnapshotOf(w8Page);
+
+    // authorid≠#0 UID 硬拒：不得进入作者页。
+    w8SetMock((url) => {
+      const detail = w8Detail(url);
+      if (!detail.authorid && detail.page === "1") return { html: w8AuthorP1, appendRand: true };
+      return { html: w8AuthorP2, appendRand: true };
+    });
+    const w8MismatchBefore = await w8Snapshot();
+    await w8ClearToasts();
+    await w8Submit({ url: "https://bbs.nga.cn/read.php?tid=555&authorid=900002&page=2", startPage: 2, endPage: 2 });
+    const w8MismatchText = await w8WaitFailure();
+    const w8MismatchAfter = await w8Snapshot();
+    await ok("W8 authorid 与 #0 UID 不一致：可读拒绝且只请求普通 page1，不进入作者页；项目/原文/存档/绑定/IDB/画面逐项不变",
+      w8MismatchText.includes("authorid") && w8MismatchText.includes("900002") && w8MismatchText.includes("不是本帖主楼 UID") &&
+      w8Mock.gotos.length === 1 && w8Mock.gotos[0].url === "https://bbs.nga.cn/read.php?tid=555&page=1" &&
+      JSON.stringify(w8MismatchAfter) === JSON.stringify(w8MismatchBefore));
+
+    // 失败场景共同：快照逐项相等 + 不重试。登录失效（403 无 postbox）。
+    const w8LoginFailHtml = w8NgaHtml({ title: "提示 NGA玩家社区", posts: [], extra: '<div class="guest-message">游客不能直接访问，请登录后重试。</div>' });
+    w8SetMock(() => ({ status: 403, html: w8LoginFailHtml, appendRand: true }));
+    const w8LoginBefore = await w8Snapshot();
+    await w8Submit({ url: "https://bbs.nga.cn/read.php?tid=555", startPage: 1, endPage: 1 });
+    const w8LoginText = await w8WaitFailure();
+    const w8LoginAfter = await w8Snapshot();
+    await ok("W8 登录失效（403 无 .postbox）：超时后给「未登录或登录失效，请打开专用登录浏览器登录后重试」；只请求 1 次、不重试；快照逐项不变",
+      w8LoginText.includes("未登录或登录失效，请打开专用登录浏览器登录后重试") &&
+      w8Mock.gotos.length === 1 &&
+      JSON.stringify(w8LoginAfter) === JSON.stringify(w8LoginBefore));
+
+    // 页码错/超时：无 postbox 的超时空页。
+    const w8TimeoutHtml = w8NgaHtml({ title: "提示 NGA玩家社区", posts: [], extra: "<div>这个页码没有帖子正文</div>" });
+    w8SetMock(() => ({ status: 200, html: w8TimeoutHtml, appendRand: true }));
+    const w8TimeoutBefore = await w8Snapshot();
+    await w8Submit({ url: "https://bbs.nga.cn/read.php?tid=555", startPage: 1, endPage: 1 });
+    const w8TimeoutText = await w8WaitFailure();
+    const w8TimeoutAfter = await w8Snapshot();
+    await ok("W8 页码错/超时（无 .postbox 且无登录文案）：等待上限后可读「该页无法读取…超时…页码可能错误」；不自动重试；快照逐项不变",
+      w8TimeoutText.includes("该页无法读取") && w8TimeoutText.includes("超时") && w8TimeoutText.includes("页码可能错误") &&
+      w8Mock.gotos.length === 1 && JSON.stringify(w8TimeoutAfter) === JSON.stringify(w8TimeoutBefore));
+
+    // 验证码页。
+    const w8CaptchaHtml = w8NgaHtml({ title: "安全验证 NGA玩家社区", posts: [], extra: "<div>请输入验证码后继续浏览</div>" });
+    w8SetMock(() => ({ status: 200, html: w8CaptchaHtml, appendRand: true }));
+    const w8CaptchaBefore = await w8Snapshot();
+    await w8Submit({ url: "https://bbs.nga.cn/read.php?tid=555", startPage: 1, endPage: 1 });
+    const w8CaptchaText = await w8WaitFailure();
+    const w8CaptchaAfter = await w8Snapshot();
+    await ok("W8 验证码/安全验证页：可读「验证码」失败、不绕不重试；快照逐项不变",
+      w8CaptchaText.includes("验证码") && w8Mock.gotos.length === 1 &&
+      JSON.stringify(w8CaptchaAfter) === JSON.stringify(w8CaptchaBefore));
+
+    // 取消：page1 成功进入 page2 慢等待时点取消，不再请求 page3；候选丢弃，项目不变，可重入。
+    const w8CancelP1 = w8NgaHtml({ title: "W8取消测试 NGA玩家社区", posts: [
+      w8NgaPost({ index: 0, uid: 900001, body: "取消前第一页楼主正文。" })
+    ] });
+    w8SetMock((url) => {
+      const detail = w8Detail(url);
+      if (!detail.authorid && detail.page === "1") return { html: w8CancelP1, appendRand: true };
+      return { status: 200, html: w8TimeoutHtml, appendRand: true };
+    });
+    const w8CancelBefore = await w8Snapshot();
+    await w8Submit({ url: "https://bbs.nga.cn/read.php?tid=555", startPage: 1, endPage: 3 });
+    await w8Page.waitForFunction(() => (document.querySelector("#linkImportProgress")?.textContent || "").includes("正在抓取第 2/3 页"), undefined, { timeout: 5000 });
+    while (w8Mock.gotos.length < 2) await w8Page.waitForTimeout(10);
+    await w8Page.locator("#linkImportCancelButton").click();
+    await w8Page.waitForFunction(() => (document.querySelector("#linkImportProgress")?.textContent || "").includes("已取消链接导入"), undefined, { timeout: 5000 });
+    await w8Page.waitForFunction(() => document.querySelector("#linkImportSubmitButton")?.disabled === false, undefined, { timeout: 3000 });
+    await w8Page.waitForTimeout(250);
+    const w8CancelAfter = await w8Snapshot();
+    const w8CancelState = await w8Page.evaluate(() => ({
+      dialogHidden: document.querySelector("#linkImportDialog").hidden,
+      progress: document.querySelector("#linkImportProgress").innerText,
+      submitDisabled: document.querySelector("#linkImportSubmitButton").disabled
+    }));
+    await ok("W8 取消：page2 等待中取消→当前 next 收尾、绝不导航 page3；候选丢弃、dialog 仍在、按钮恢复；快照逐项不变",
+      w8Mock.gotos.length === 2 && w8Mock.gotos[1].url === "https://bbs.nga.cn/read.php?tid=555&page=2" &&
+      !w8Mock.gotos.some((item) => item.url.endsWith("page=3")) &&
+      w8CancelState.dialogHidden === false && w8CancelState.progress.includes("已取消") &&
+      w8CancelState.submitDisabled === false && !w8CancelState.progress.includes("导入失败") &&
+      JSON.stringify(w8CancelAfter) === JSON.stringify(w8CancelBefore));
+
+    // 999 边界：page1 999 图不算超；page2 再 1 图累计 1000 时立刻停，且不请求 page3。
+    const w8Over999Body = Array.from({ length: 999 }, (_, i) => `<img src="about:blank" data-srclazy="https://img.nga.cn/w8/over-${i}.png" data-nw="10" data-nh="10" alt="o${i}">`).join("");
+    const w8Over999P1 = w8NgaHtml({ title: "W8超限测试 NGA玩家社区", posts: [w8NgaPost({ index: 0, uid: 900001, body: w8Over999Body })] });
+    const w8Over999P2 = w8NgaHtml({ title: "W8超限测试 NGA玩家社区", posts: [w8NgaPost({ index: 20, uid: 900001, body: w8NgaImg("over-last") })] });
+    w8SetMock((url) => {
+      const detail = w8Detail(url);
+      if (!detail.authorid && detail.page === "1") return { html: w8Over999P1, appendRand: true };
+      if (!detail.authorid && detail.page === "2") return { html: w8Over999P2, appendRand: true };
+      return { html: w8EmptyHtml(), appendRand: true };
+    });
+    const w8OverBefore = await w8Snapshot();
+    await w8ClearToasts();
+    await w8Submit({ url: "https://bbs.nga.cn/read.php?tid=555", startPage: 1, endPage: 3 });
+    const w8OverText = await w8WaitFailure(15000);
+    const w8OverAfter = await w8Snapshot();
+    await ok("W8 999 图：累计 999 不超限可进入下一页；第 2 页加 1 达 1000 立即以「图片超过 999 张，无法导入；请缩小页码范围。」失败，不请求 page3、不截断不静默丢；快照不变",
+      w8OverText.includes("图片超过 999 张，无法导入；请缩小页码范围。") &&
+      JSON.stringify(w8Mock.gotos.map((item) => item.url)) === JSON.stringify([
+        "https://bbs.nga.cn/read.php?tid=555&page=1",
+        "https://bbs.nga.cn/read.php?tid=555&page=2"
+      ]) && JSON.stringify(w8OverAfter) === JSON.stringify(w8OverBefore));
+
+    // 重复 floor.index 跨页：硬失败。
+    const w8DupP1 = w8NgaHtml({ title: "W8重复楼 NGA玩家社区", posts: [
+      w8NgaPost({ index: 0, uid: 900001, body: "第一页0楼。" }),
+      w8NgaPost({ index: 6, uid: 900001, body: "第一页6楼。" })
+    ] });
+    const w8DupP2 = w8NgaHtml({ title: "W8重复楼 NGA玩家社区", posts: [
+      w8NgaPost({ index: 6, uid: 900001, body: "第二页又出现6楼。" }),
+      w8NgaPost({ index: 20, uid: 900001, body: "第二页20楼。" })
+    ] });
+    w8SetMock((url) => {
+      const detail = w8Detail(url);
+      if (!detail.authorid && detail.page === "1") return { html: w8DupP1, appendRand: true };
+      if (!detail.authorid && detail.page === "2") return { html: w8DupP2, appendRand: true };
+      return { html: w8EmptyHtml(), appendRand: true };
+    });
+    const w8DupBefore = await w8Snapshot();
+    await w8Submit({ url: "https://bbs.nga.cn/read.php?tid=555", startPage: 1, endPage: 2 });
+    const w8DupText = await w8WaitFailure();
+    const w8DupAfter = await w8Snapshot();
+    await ok("W8 跨页重复 floor.index（#6）：合并前硬错「楼层号重复」，不依赖 slotByIndex 首 slot 静默丢块；快照逐项不变",
+      w8DupText.includes("楼层号重复") && w8DupText.includes("#6") && w8Mock.gotos.length === 2 &&
+      JSON.stringify(w8DupAfter) === JSON.stringify(w8DupBefore));
+
+    // 用户取消「替换展示修改」确认：零副作用；接受时 askDiscardEdits 必须先于 loadProject。
+    await w8Page.keyboard.press("Escape");
+    await w8Page.waitForFunction(() => document.querySelector("#linkImportDialog")?.hidden === true, undefined, { timeout: 3000 });
+    const w8ActiveStyle = await w8Page.locator(".style-switch button.is-active").getAttribute("data-style");
+    const w8DirtyStyle = w8ActiveStyle === "novel" ? "collage" : "novel";
+    await w8Page.locator(`.style-switch button[data-style="${w8DirtyStyle}"]`).click();
+    await w8Page.waitForTimeout(420);
+    w8SetMock((url) => {
+      const detail = w8Detail(url);
+      if (!detail.authorid && detail.page === "1") return { html: w8SingleHtml, appendRand: true };
+      return { html: w8EmptyHtml(), appendRand: true };
+    });
+    const w8ConfirmBefore = await w8Snapshot();
+    // 用页面内 window.confirm 记录「调用时标题仍是旧项目」，避免在 Playwright dialog 事件里等页面操作导致挂起。
+    await w8Page.evaluate(() => {
+      window.__w8ConfirmLog = [];
+      window.__w8ConfirmAction = false;
+      window.__w8OriginalConfirm = window.confirm;
+      window.confirm = (message) => {
+        window.__w8ConfirmLog.push({ message: String(message), title: document.querySelector("#headerTitle")?.innerText || "" });
+        return window.__w8ConfirmAction === true;
+      };
+    });
+    await w8Submit({ url: "https://bbs.nga.cn/read.php?tid=555", startPage: 1, endPage: 1 });
+    await w8Page.waitForFunction(() => (document.querySelector("#linkImportProgress")?.textContent || "").includes("已取消导入，当前项目未改动。"), undefined, { timeout: 5000 });
+    await w8Page.waitForTimeout(120);
+    const w8ConfirmAfter = await w8Snapshot();
+    const w8ConfirmLog = await w8Page.evaluate(() => window.__w8ConfirmLog);
+    const w8ConfirmDialog = w8ConfirmLog[0]?.message || "";
+    await ok("W8 用户取消替换确认：confirm 被 dismiss → 不 loadProject，dirty 项目/原文/state/存档/绑定/IDB/画面逐项不变，dialog 可再次提交",
+      w8ConfirmDialog.includes("导入 NGA 链接") && w8ConfirmDialog.includes("当前项目的展示修改会被替换") &&
+      w8ConfirmLog[0]?.title === await w8Page.locator("#headerTitle").innerText() &&
+      w8Mock.gotos.length === 1 && w8DirtyStyle !== w8ActiveStyle &&
+      JSON.stringify(w8ConfirmAfter) === JSON.stringify(w8ConfirmBefore));
+
+    await w8Page.evaluate(() => { window.__w8ConfirmAction = true; window.__w8ConfirmLog = []; });
+    await w8ClearToasts();
+    const w8OldTitleBeforeAccept = await w8Page.locator("#headerTitle").innerText();
+    await w8Submit({ url: "https://bbs.nga.cn/read.php?tid=555", startPage: 1, endPage: 1 });
+    await w8WaitSuccess();
+    const w8AcceptLog = await w8Page.evaluate(() => window.__w8ConfirmLog);
+    await w8Page.evaluate(() => { if (window.__w8OriginalConfirm) { window.confirm = window.__w8OriginalConfirm; delete window.__w8OriginalConfirm; } });
+    const w8ConfirmAccepted = await w8Page.evaluate(() => ({
+      title: document.querySelector("#headerTitle").textContent.trim(),
+      source: document.querySelector("#sourceInput").value
+    }));
+    await ok("W8 成功顺序：dirty 时先弹 askDiscardEdits（此时标题仍是旧项目）→ 接受后才 loadProject 到新项目；成功后旧功能继续可用",
+      w8AcceptLog.some((entry) => entry.message.includes("导入 NGA 链接")) &&
+      w8AcceptLog[0]?.title === w8OldTitleBeforeAccept && w8OldTitleBeforeAccept !== "W8单页标题" &&
+      w8ConfirmAccepted.title === "W8单页标题" && w8ConfirmAccepted.source.includes("单页楼主正文"));
+
+    // validateProject 硬错：用独立 context 把校验模块替换为合成硬错；候选不得进 loadProject。
+    const w8ValidateContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    watchW8Network(w8ValidateContext);
+    await w8ValidateContext.route("**/src/core/project-validation.mjs", (route) => route.fulfill({
+      status: 200,
+      contentType: "text/javascript; charset=utf-8",
+      body: "export function validateProject(){ return { ok: false, errors: [{ path: 'w8.synthetic', message: 'W8 合成校验硬错' }], warnings: [] }; }"
+    }));
+    const w8ValidatePage = await w8ValidateContext.newPage();
+    const w8ValidateDialogs = [];
+    w8ValidatePage.on("dialog", async (dialog) => { w8ValidateDialogs.push(dialog.message()); await dialog.dismiss(); });
+    await w8ValidatePage.goto(origin + "/", { waitUntil: "networkidle" });
+    await w8ValidatePage.waitForTimeout(300);
+    w8SetMock((url) => {
+      const detail = w8Detail(url);
+      if (!detail.authorid && detail.page === "1") return { html: w8SingleHtml, appendRand: true };
+      return { html: w8EmptyHtml(), appendRand: true };
+    });
+    const w8ValidateBefore = await w8SnapshotOf(w8ValidatePage);
+    await w8ValidatePage.locator("#linkImportButton").click();
+    await w8ValidatePage.locator("#linkImportUrl").fill("https://bbs.nga.cn/read.php?tid=555");
+    await w8ValidatePage.locator("#linkImportStartPage").fill("1");
+    await w8ValidatePage.locator("#linkImportEndPage").fill("1");
+    await w8ValidatePage.locator("#linkImportSubmitButton").click();
+    await w8ValidatePage.waitForFunction(() => (document.querySelector("#linkImportProgress")?.textContent || "").includes("W8 合成校验硬错"), undefined, { timeout: 8000 });
+    await w8ValidatePage.waitForTimeout(120);
+    const w8ValidateAfter = await w8SnapshotOf(w8ValidatePage);
+    const w8ValidateText = await w8ValidatePage.locator("#linkImportProgress").innerText();
+    await w8ValidateContext.close().catch(() => {});
+    await ok("W8 validateProject 硬错：可读失败、不弹 confirm、不 loadProject；dirty 的当前项目/原文/存证/绑定/IDB/画面逐项不变",
+      w8ValidateText.includes("校验未通过") && w8ValidateText.includes("W8 合成校验硬错") &&
+      w8ValidateDialogs.length === 0 && JSON.stringify(w8ValidateAfter) === JSON.stringify(w8ValidateBefore));
+
+    // 旧文件导入入口仍生效（点击 #importButton 仍打开文件选择器并能导入 TXT）。
+    await w8ClearToasts();
+    const [w8Chooser] = await Promise.all([
+      w8Page.waitForEvent("filechooser"),
+      w8Page.locator("#importButton").click()
+    ]);
+    await w8Chooser.setFiles({
+      name: "w8-old-import.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("这是旧文件导入自检。\n\n年糕：文件导入仍然可用。", "utf8")
+    });
+    await w8Page.waitForFunction(() => (document.querySelector("#sourceInput")?.value || "").includes("文件导入仍然可用"), undefined, { timeout: 5000 });
+    await w8Page.waitForTimeout(300);
+    const w8OldSource = await w8Page.locator("#sourceInput").inputValue();
+    await ok("W8 旧入口保留：#importButton 仍触发文件选择并可导入 TXT；旧 #sourceInput/#parseButton 行为未变",
+      w8OldSource.includes("旧文件导入自检") && w8OldSource.includes("文件导入仍然可用"));
+
+    await ok("W8 全程零真实 NGA 请求、零图片代理请求、零页面脚本错误；临时 profile 只来自注入测试目录",
+      w8RealNgaRequests.length === 0 && w8ImageRequests.length === 0 && errors.length === w8ErrorsStart);
+    w8MockPage = null;
+    await w8ParseContext.close().catch(() => {});
+    await w8Context.close().catch(() => {});
   }
   if (!withExport) {
     const [download] = await Promise.all([page.waitForEvent("download"), page.click("#saveButton")]);
@@ -2212,6 +2932,7 @@ ${w7hImgs}
 } finally {
   await browser.close().catch(() => {});
   await new Promise((resolve) => { server.closeAllConnections?.(); server.close(resolve); });
+  fs.rmSync(w8ProfileRoot, { recursive: true, force: true });
   for (const name of sweep(exportsDir)) {
     if (!oldExports.has(name) && name !== "jobs" && fs.statSync(path.join(exportsDir, name)).isFile()) fs.rmSync(path.join(exportsDir, name), { force: true });
   }

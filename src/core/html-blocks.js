@@ -205,16 +205,23 @@ function walkFloor(parent, floor, blocks, nextId) {
 }
 
 // 返回 { blocks, floors }：floors 只有元信息，偏移量由 linearize 生成。
-export function extractBlocks(doc) {
+// options.expectedUid：链接导入已确认的楼主 UID；没有 #0 的后续页也按它过滤，#0 不一致则硬错。
+// options.imageStart：链接导入跨页累计的图片编号初值（sequence 的初值，不是事后替换）。
+export function extractBlocks(doc, options = {}) {
   const blocks = [];
   const floors = [];
   if (!doc) return { blocks, floors };
 
-  let sequence = 0;
+  const imageStart = Number(options?.imageStart ?? 0);
+  let sequence = Number.isInteger(imageStart) && imageStart >= 0 ? imageStart : 0;
   const nextId = () => {
     sequence += 1;
     return String(sequence).padStart(3, "0");
   };
+  const expectedUidRaw = options?.expectedUid;
+  const expectedUid = expectedUidRaw === undefined || expectedUidRaw === null || String(expectedUidRaw).trim() === ""
+    ? null
+    : String(expectedUidRaw).trim();
 
   // NGA 保存页：先认 .postbox + NGA 正文特征；必须在卡片/文章分支之前，且不能吃掉通用兜底。
   const postboxes = Array.from(doc.querySelectorAll(".postbox"));
@@ -228,15 +235,30 @@ export function extractBlocks(doc) {
       const index = floorAnchor ? Number(floorAnchor.textContent.trim().slice(1)) : null;
       const authorAnchor = postbox.querySelector("a.author");
       const uidMatch = (authorAnchor?.getAttribute("href") || "").match(/[?&]uid=(\d+)/);
+      const authorText = authorAnchor ? authorAnchor.textContent.trim() : "";
+      const uid = uidMatch ? uidMatch[1] : null;
       return {
         postbox,
         index,
-        author: authorAnchor ? authorAnchor.textContent.trim() : null,
-        uid: uidMatch ? uidMatch[1] : null
+        // 只认第一个 a.author 的 href 取 uid；文本为空才回退，绝不再找后续非空 a.author（那是被引用者）。
+        author: authorText !== "" ? authorText : (uid ? `UID:${uid}` : null),
+        uid
       };
     });
     const mainPost = ngaPosts.find((post) => post.index === 0);
-    if (!mainPost || !mainPost.uid) {
+    if (expectedUid && mainPost && mainPost.uid !== expectedUid) {
+      return {
+        blocks: [],
+        floors: [],
+        error: "主楼（#0）的 UID 与已确认的楼主 UID 不一致，无法确认楼主",
+        skipped: [],
+        collapsedContentCount: 0,
+        site: "nga",
+        confirmed,
+        mainUid: mainPost.uid || null
+      };
+    }
+    if (!expectedUid && (!mainPost || !mainPost.uid)) {
       return {
         blocks: [],
         floors: [],
@@ -244,13 +266,15 @@ export function extractBlocks(doc) {
         skipped: [],
         collapsedContentCount: 0,
         site: "nga",
-        confirmed
+        confirmed,
+        mainUid: mainPost?.uid || null
       };
     }
+    const targetUid = expectedUid || mainPost.uid;
     const skipped = [];
     let collapsedContentCount = 0;
     ngaPosts.forEach((post) => {
-      if (post.uid !== mainPost.uid) return;
+      if (post.uid !== targetUid) return;
       if (post.index === null) {
         skipped.push({ index: null, reason: "楼层号无法识别" });
         return;
@@ -266,7 +290,7 @@ export function extractBlocks(doc) {
       collapsedContentCount += countCollapsedContent(container);
       emitBlock(container, post.index, blocks, nextId, { skip: isNgaSkipped, image: ngaImageInfo });
     });
-    return { blocks, floors, skipped, collapsedContentCount, site: "nga", confirmed };
+    return { blocks, floors, skipped, collapsedContentCount, site: "nga", confirmed, mainUid: mainPost?.uid || null };
   }
 
   const cards = Array.from(doc.querySelectorAll('[class*="ContentCard_card"]')).filter((card) => /^floor\d+$/.test(card.id));
@@ -300,9 +324,21 @@ export function extractBlocks(doc) {
 
 // 返回 { text, assets, floors }：这里才生成楼层区间与素材偏移。
 // 传入的 floors 元信息按原顺序输出，其中没有块的楼层保留为零宽区间。
-export function linearize(blocks, floors) {
+export function linearize(blocks, floors, options = {}) {
   const sourceBlocks = Array.isArray(blocks) ? blocks : [];
   const metas = Array.isArray(floors) ? floors : [];
+
+  // W8 链接导入的合并结果必须拒绝重复 floor.index：slotByIndex 只取首个 slot，重复会静默丢块。
+  // 旧单页文件导入的既有重复 floor 语义（含旧断言）保持不变，因此由严格模式显式启用。
+  if (options?.rejectDuplicateFloors === true) {
+    const seenFloors = new Set();
+    for (const floor of metas) {
+      if (seenFloors.has(floor?.index)) {
+        return { text: "", assets: [], floors: [], error: `楼层号重复（#${floor.index}），无法合并导入；已停止，当前项目未改动。` };
+      }
+      seenFloors.add(floor?.index);
+    }
+  }
 
   // 占位符只有三位编号；>999 张会生成 {{img:1000}} 并被 parser 静默当叙事，必须前置硬拒。
   let imageCount = 0;

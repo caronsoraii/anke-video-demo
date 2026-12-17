@@ -78,17 +78,18 @@
         </div>
 
         <div class="source-editor-wrap">
-          <div class="editor-topline"><span>原文草稿</span><span id="sourceCount">0 字符</span></div>
-          <textarea id="sourceInput" spellcheck="false" aria-label="输入已有安科原文" placeholder="把已有安科原文粘贴在这里。程序只会拆解其中的记录，不会替你掷骰。"></textarea>
+          <div class="editor-topline"><span>文本导入 · 原文草稿</span><span id="sourceCount">0 字符</span></div>
+          <textarea id="sourceInput" spellcheck="false" aria-label="文本导入：输入已有安科原文" placeholder="文本导入：把已有安科原文粘贴在这里。程序只会拆解其中的记录，不会替你掷骰。"></textarea>
         </div>
 
         <div class="source-actions">
           <button class="button-split" id="parseButton" type="button">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.7 5.7l2.1 2.1m8.4 8.4 2.1 2.1m0-12.6-2.1 2.1m-8.4 8.4-2.1 2.1"/><rect x="8.2" y="8.2" width="7.6" height="7.6" rx="1.8"/></svg>拆解为分镜
           </button>
-          <button class="button-small" id="importButton" type="button" title="导入本地 TXT 或 Markdown 原文">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4m0 0L8 8m4-4 4 4M5 14v5h14v-5"/></svg>导入
+          <button class="button-small" id="importButton" type="button" title="文件导入：导入本地 TXT、Markdown 或 HTML 原文">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4m0 0L8 8m4-4 4 4M5 14v5h14v-5"/></svg>文件导入
           </button>
+          <button class="button-small" id="linkImportButton" type="button" title="链接导入：从 NGA 帖子链接导入楼主正文（需先在本工具的专用登录浏览器登录，单页或最多 20 页）" aria-haspopup="dialog" aria-controls="linkImportDialog">链接导入</button>
           <button class="button-small" id="sampleButton" type="button" title="恢复原创演示原文">示例</button>
           <input id="fileInput" type="file" accept=".txt,.md,.html,.htm,text/plain,text/markdown,text/html" hidden />
           <input id="projectInput" type="file" accept=".json,application/json" hidden />
@@ -243,6 +244,42 @@
           <h2>渲染没有完成。</h2>
           <p class="export-error-detail" id="exportErrorDetail"></p>
           <div class="export-actions"><button class="button-ghost" id="exportRetryCancel" type="button">返回画布</button><button class="button-primary" id="exportRetry" type="button">再试一次</button></div>
+        </div>
+      </section>
+    </div>
+
+    <div class="modal-backdrop" id="linkImportDialog" hidden>
+      <section class="export-dialog link-import-dialog" role="dialog" aria-modal="true" aria-labelledby="linkImportTitle" aria-describedby="linkImportLead">
+        <button class="modal-close" id="linkImportCloseButton" type="button" aria-label="关闭链接导入窗口" title="关闭链接导入窗口（进行中会取消任务）">×</button>
+        <span class="eyebrow">NGA 链接导入</span>
+        <h2 id="linkImportTitle">从 NGA 帖子链接导入</h2>
+        <p class="export-lead" id="linkImportLead">只导入楼主。由本地服务通过骰幕专用可见 Chrome 的登录态打开页面，等站点自己完成跳转与渲染后读取正文；不读取默认浏览器 Cookie，不保存密码，不自动拉取正文图片。</p>
+        <label class="link-import-field" for="linkImportUrl">
+          <span>帖子链接（仅 bbs.nga.cn/read.php?tid=…）</span>
+          <input id="linkImportUrl" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://bbs.nga.cn/read.php?tid=…" aria-label="NGA 帖子链接" aria-describedby="linkImportUrlHint" />
+        </label>
+        <p class="link-import-note" id="linkImportUrlHint">链接里的 page 只用于预填起止页，起止页会覆盖它；其它查询参数（包括站点自动加的 rand）一律忽略。</p>
+        <div class="link-import-range">
+          <label class="link-import-field" for="linkImportStartPage">
+            <span>起始页</span>
+            <input id="linkImportStartPage" type="number" min="1" step="1" inputmode="numeric" placeholder="如 1" aria-label="链接导入起始页" />
+          </label>
+          <label class="link-import-field" for="linkImportEndPage">
+            <span>结束页</span>
+            <input id="linkImportEndPage" type="number" min="1" step="1" inputmode="numeric" placeholder="如 2" aria-label="链接导入结束页" />
+          </label>
+          <span class="link-import-range-hint">起止页必须显式填写：1 ≤ 起始 ≤ 结束，且一次最多 20 页；没有「全部」。</span>
+        </div>
+        <p class="link-import-note link-import-author-note" id="linkImportAuthorHint">普通链接按原帖楼层号导入。带 authorid 的链接会按作者页导入，楼层编号只代表作者页里的重新编号（作者页序），不是原帖楼号。</p>
+        <div class="link-import-login">
+          <button class="button-small" id="ngaBrowserOpenButton" type="button" title="打开骰幕专用可见 Chrome（独立登录资料，调试端口只绑定 127.0.0.1:9333）；请在该窗口手动登录 NGA" aria-label="打开 NGA 专用登录浏览器">打开专用登录浏览器</button>
+          <button class="button-small" id="ngaBrowserClearButton" type="button" title="确认后关闭骰幕专用 Chrome，并只删除骰幕专用登录资料目录，其它目录不动" aria-label="退出 NGA 专用登录并清除登录资料">退出并清除登录</button>
+          <span class="link-import-note" id="ngaBrowserStatus" role="status" aria-live="polite">首次使用或登录失效：先打开专用登录浏览器并手动登录 NGA，再回来开始导入。</span>
+        </div>
+        <div class="link-import-progress" id="linkImportProgress" role="status" aria-live="polite" aria-atomic="true">填写链接与起止页后开始导入；当前项目在导入成功前不会改变。</div>
+        <div class="export-actions">
+          <button class="button-ghost" id="linkImportCancelButton" type="button" title="取消正在进行的链接导入；空闲时关闭窗口">取消</button>
+          <button class="button-primary" id="linkImportSubmitButton" type="button" title="开始抓取并导入楼主正文（最多 20 页、999 张图；不自动拉取图片）" aria-label="开始链接导入">开始导入</button>
         </div>
       </section>
     </div>

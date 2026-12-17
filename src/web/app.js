@@ -5,6 +5,15 @@ import { drawFrame } from "./renderer.js";
 import { extractBlocks, linearize } from "../core/html-blocks.js";
 import { imageMatchKey, matchImageNames } from "../core/image-bindings.js";
 import { validateProject } from "../core/project-validation.mjs";
+import {
+  NGA_LINK_MAX_IMAGES,
+  NGA_LINK_IMAGE_LIMIT_MESSAGE,
+  parseNgaLink,
+  validateNgaRange,
+  countNgaImageBlocks,
+  mergeNgaExtractions,
+  verifyNgaLinearization
+} from "../core/nga-link.js";
 import { crc32, crc32Update, buildStoredZipParts } from "../core/zip-store.js";
 import {
   BUNDLE_PROJECT_PATH,
@@ -1225,6 +1234,408 @@ async function startNgaImageFetch() {
   }
 }
 
+/* ===================== W8 NGA 链接导入（CDP 专用 Chrome，仅楼主，单页/≤20 页） ===================== */
+// 抓取/解析/合并/validate 都只生成候选；全部成功且校验后，才 askDiscardEdits → loadProject。
+
+class NgaLinkCancelledError extends Error {
+  constructor(message = "已取消链接导入；当前项目未改动。") {
+    super(message);
+    this.name = "NgaLinkCancelledError";
+  }
+}
+
+let activeNgaLinkRun = null;
+let ngaLinkDialogOpener = null;
+
+function setNgaLinkProgress(message, { error = false, success = false } = {}) {
+  const progress = $("#linkImportProgress");
+  if (!progress) return;
+  progress.textContent = message;
+  progress.classList.toggle("is-error", error === true);
+  progress.classList.toggle("is-success", success === true);
+}
+
+function setNgaLinkBrowserStatus(message, { error = false } = {}) {
+  const status = $("#ngaBrowserStatus");
+  if (!status) return;
+  status.textContent = message;
+  status.classList.toggle("is-error", error === true);
+}
+
+function setNgaLinkBusy(busy) {
+  const submit = $("#linkImportSubmitButton");
+  if (!submit) return;
+  submit.disabled = busy === true;
+  submit.setAttribute("aria-busy", busy === true ? "true" : "false");
+  for (const id of ["#linkImportUrl", "#linkImportStartPage", "#linkImportEndPage", "#ngaBrowserOpenButton", "#ngaBrowserClearButton"]) {
+    const el = $(id);
+    if (el) el.disabled = busy === true;
+  }
+  const cancel = $("#linkImportCancelButton");
+  if (cancel) {
+    cancel.disabled = false;
+    cancel.title = busy === true ? "取消正在进行的链接导入；当前项目不会改变" : "关闭链接导入窗口";
+  }
+}
+
+function updateNgaLinkAuthorHint() {
+  const hint = $("#linkImportAuthorHint");
+  if (!hint) return;
+  const parsed = parseNgaLink($("#linkImportUrl")?.value || "");
+  const authorMode = parsed.ok && parsed.authorId !== null;
+  hint.textContent = authorMode
+    ? "此链接带 authorid：将按作者页导入。楼层编号只代表作者页序（作者页重新编号，如 0–19、20–39），不是原帖楼号；不要把它当作原帖楼层。"
+    : "普通链接按原帖楼层号导入。带 authorid 的链接会按作者页导入：楼层编号只代表作者页里的重新编号（作者页序），不是原帖楼号。";
+  hint.classList.toggle("is-author-mode", authorMode);
+}
+
+function prefillNgaLinkPageFields() {
+  const parsed = parseNgaLink($("#linkImportUrl")?.value || "");
+  if (!parsed.ok || parsed.page === null) return;
+  for (const id of ["#linkImportStartPage", "#linkImportEndPage"]) {
+    const field = $(id);
+    if (!field) continue;
+    if (!field.value.trim() || field.dataset.autofilled === "1") {
+      field.value = String(parsed.page);
+      field.dataset.autofilled = "1";
+    }
+  }
+}
+
+function handleNgaLinkUrlChanged() {
+  prefillNgaLinkPageFields();
+  updateNgaLinkAuthorHint();
+}
+
+function openNgaLinkDialog() {
+  const dialog = $("#linkImportDialog");
+  if (!dialog || !dialog.hidden) return;
+  ngaLinkDialogOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  if (!activeNgaLinkRun) setNgaLinkProgress("填写链接与起止页后开始导入；当前项目在导入成功前不会改变。");
+  updateNgaLinkAuthorHint();
+  dialog.hidden = false;
+  $("#linkImportUrl")?.focus();
+}
+
+function closeNgaLinkDialog({ cancelRunning = true } = {}) {
+  const dialog = $("#linkImportDialog");
+  if (!dialog || dialog.hidden) return;
+  if (cancelRunning && activeNgaLinkRun) cancelNgaLinkRun();
+  dialog.hidden = true;
+  if (ngaLinkDialogOpener?.isConnected) {
+    try { ngaLinkDialogOpener.focus(); } catch {}
+  }
+  ngaLinkDialogOpener = null;
+}
+
+function sendNgaLinkCancel(jobId) {
+  if (!jobId) return Promise.resolve();
+  try {
+    return fetch("/api/nga-link/cancel", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jobId }),
+      credentials: "same-origin",
+      cache: "no-store"
+    }).then(() => undefined, () => undefined);
+  } catch {
+    return Promise.resolve();
+  }
+}
+
+function cancelNgaLinkRun() {
+  const run = activeNgaLinkRun;
+  if (!run) return false;
+  if (run.cancelled) return true;
+  run.cancelled = true;
+  try { run.controller.abort(); } catch {}
+  if (run.jobId) void sendNgaLinkCancel(run.jobId);
+  setNgaLinkProgress("已取消链接导入；当前项目未改动。");
+  return true;
+}
+
+async function ngaLinkPostJson(route, payload, { signal } = {}) {
+  let response;
+  try {
+    response = await fetch(`/api/nga-link/${route}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload ?? {}),
+      credentials: "same-origin",
+      cache: "no-store",
+      signal
+    });
+  } catch (error) {
+    if (error?.name === "AbortError") throw error;
+    throw new Error("无法连接本地服务（请确认通过 node src/server.mjs 启动页面），当前项目未改动。");
+  }
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    data = null;
+  }
+  if (!response.ok || !data || data.ok !== true) {
+    const message = data && typeof data.error === "string" && data.error
+      ? data.error
+      : `本地服务返回 HTTP ${response.status}，链接导入未完成。`;
+    const error = new Error(message);
+    error.status = response.status;
+    error.cancelled = data?.cancelled === true;
+    throw error;
+  }
+  return data;
+}
+
+async function ngaLinkRequestNext(run) {
+  if (run.cancelled) throw new NgaLinkCancelledError();
+  let data;
+  try {
+    data = await ngaLinkPostJson("next", { jobId: run.jobId }, { signal: run.controller.signal });
+  } catch (error) {
+    if (run.cancelled || error?.name === "AbortError" || error?.cancelled) throw new NgaLinkCancelledError();
+    throw error;
+  }
+  if (run.cancelled) throw new NgaLinkCancelledError();
+  if (data.kind !== "confirm" && data.kind !== "body") throw new Error("本地服务返回了无法识别的页面结果。");
+  return data;
+}
+
+function readNgaLinkPageField(raw) {
+  const text = String(raw ?? "").trim();
+  if (!/^[1-9]\d*$/.test(text)) return Number.NaN;
+  const value = Number(text);
+  return Number.isSafeInteger(value) ? value : Number.NaN;
+}
+
+function deriveNgaLinkFallbackTitle(doc) {
+  const docTitle = String(doc?.title || "").trim();
+  if (docTitle.endsWith(" NGA玩家社区")) {
+    const stripped = docTitle.slice(0, -" NGA玩家社区".length).trim();
+    if (stripped) return stripped;
+  }
+  return docTitle || null;
+}
+
+function buildNgaLinkCandidate(linear, style, fallbackTitle) {
+  let project;
+  try {
+    project = parseSource(linear.text, { style, fallbackTitle: fallbackTitle || state.project.title || "未命名安科" });
+  } catch (error) {
+    return { error: `拆解链接正文时遇到问题：${error?.message || "未知错误"}` };
+  }
+  if (!Array.isArray(project.nodes) || project.nodes.length === 0) {
+    return { error: "没有拆出可上屏的段落。请检查这个链接页面是否包含楼主正文。" };
+  }
+  const sourceAssets = new Map((linear.assets || []).map((asset) => [asset.id, asset]));
+  project.assets = project.nodes.filter((node) => node.kind === "image").map((node) => {
+    const asset = sourceAssets.get(node.assetId);
+    return {
+      id: node.assetId,
+      src: asset?.src ?? "",
+      alt: asset?.alt ?? "",
+      width: asset?.width ?? null,
+      height: asset?.height ?? null
+    };
+  });
+  return { project };
+}
+
+async function runNgaLinkImport(link, range) {
+  const run = {
+    jobId: null,
+    cancelled: false,
+    succeeded: false,
+    controller: new AbortController(),
+    totalPages: range.totalPages,
+    expectedUid: null,
+    extractions: [],
+    blocks: [],
+    floors: [],
+    imageCount: 0,
+    pagesDone: 0,
+    skippedCount: 0,
+    collapsedCount: 0
+  };
+  activeNgaLinkRun = run;
+  setNgaLinkBusy(true);
+  setNgaLinkProgress(`正在连接骰幕专用登录浏览器并确认楼主 UID（普通第 1 页）…… 已抓取 0/${run.totalPages} 页 · 已筛出楼主 0 楼 · 图片累计 0/${NGA_LINK_MAX_IMAGES}`);
+  try {
+    const started = await ngaLinkPostJson("start", {
+      url: $("#linkImportUrl").value.trim(),
+      startPage: range.startPage,
+      endPage: range.endPage
+    });
+    if (run.cancelled) {
+      void sendNgaLinkCancel(started?.jobId);
+      throw new NgaLinkCancelledError();
+    }
+    if (!started.jobId) throw new Error("本地服务没有返回链接导入任务编号。");
+    run.jobId = started.jobId;
+
+    // 无论普通还是 authorid 链接：先取普通第 1 页，用 #0 的 UID 确认楼主。
+    const confirmation = await ngaLinkRequestNext(run);
+    if (confirmation.kind !== "confirm") throw new Error("本地服务没有先返回普通第 1 页的楼主确认结果。");
+    let confirmDoc;
+    try {
+      confirmDoc = new DOMParser().parseFromString(confirmation.html || "", "text/html");
+    } catch {
+      throw new Error("未登录或登录失效，请打开专用登录浏览器登录后重试（普通第 1 页无法解析）。");
+    }
+    if (!confirmDoc.querySelector(".postbox")) {
+      throw new Error("未登录或登录失效，请打开专用登录浏览器登录后重试（普通第 1 页没有可读帖子）。");
+    }
+    const probe = extractBlocks(confirmDoc);
+    if (probe.error || !probe.mainUid) {
+      throw new Error("未登录或登录失效，请打开专用登录浏览器登录后重试（普通第 1 页未找到可确认的主楼 #0）。");
+    }
+    run.expectedUid = String(probe.mainUid);
+    if (link.authorId !== null && link.authorId !== undefined && String(link.authorId) !== run.expectedUid) {
+      throw new Error(`链接里的 authorid（${link.authorId}）不是本帖主楼 UID（${run.expectedUid}），这不是本帖楼主，已拒绝导入。`);
+    }
+    const fallbackTitle = deriveNgaLinkFallbackTitle(confirmDoc);
+
+    for (let page = range.startPage; page <= range.endPage; page += 1) {
+      if (run.cancelled) throw new NgaLinkCancelledError();
+      let doc;
+      if (link.authorId === null && page === 1) {
+        // 普通模式且范围含第 1 页：复用刚拿到的普通第 1 页，不再发一次请求。
+        doc = confirmDoc;
+      } else {
+        setNgaLinkProgress(`正在抓取第 ${page - range.startPage + 1}/${range.totalPages} 页…… 已抓取 ${run.pagesDone}/${run.totalPages} 页 · 已筛出楼主 ${run.floors.length} 楼 · 图片累计 ${run.imageCount}/${NGA_LINK_MAX_IMAGES}`);
+        const next = await ngaLinkRequestNext(run);
+        if (next.kind !== "body" || next.page !== page) {
+          throw new Error(`本地服务返回的页码与计划不一致（期望第 ${page} 页），已停止导入。`);
+        }
+        doc = new DOMParser().parseFromString(next.html || "", "text/html");
+      }
+      if (run.cancelled) throw new NgaLinkCancelledError();
+      if (!doc.querySelector(".postbox")) {
+        throw new Error("该页无法读取（页码可能错误），或登录已失效；请打开专用登录浏览器确认登录后重试。");
+      }
+      const extraction = extractBlocks(doc, { expectedUid: run.expectedUid, imageStart: run.imageCount });
+      if (extraction.error) throw new Error(extraction.error);
+      if (extraction.site !== "nga") throw new Error("该页无法读取（不是 NGA 帖子页，页码可能错误）。");
+      const pageImages = countNgaImageBlocks(extraction.blocks);
+      if (run.imageCount + pageImages > NGA_LINK_MAX_IMAGES) {
+        // 抓取阶段逐页累加：立即停止后续导航，绝不截断到 999，也不先抓完再报。
+        throw new Error(NGA_LINK_IMAGE_LIMIT_MESSAGE);
+      }
+      const merged = mergeNgaExtractions([...run.extractions, extraction]);
+      if (merged.error) throw new Error(merged.error);
+      run.extractions.push(extraction);
+      run.blocks = merged.blocks;
+      run.floors = merged.floors;
+      run.imageCount += pageImages;
+      run.pagesDone += 1;
+      run.skippedCount += Array.isArray(extraction.skipped) ? extraction.skipped.length : 0;
+      run.collapsedCount += Number.isInteger(extraction.collapsedContentCount) ? extraction.collapsedContentCount : 0;
+      setNgaLinkProgress(`正在导入：第 ${run.pagesDone}/${run.totalPages} 页已完成 · 已抓取 ${run.pagesDone}/${run.totalPages} 页 · 已筛出楼主 ${run.floors.length} 楼 · 图片累计 ${run.imageCount}/${NGA_LINK_MAX_IMAGES}`);
+    }
+    if (run.cancelled) throw new NgaLinkCancelledError();
+
+    // 全部页成功后才合并 → linearize 恰好一次（严格拒绝重复 floor.index）。
+    const linear = linearize(run.blocks, run.floors, { rejectDuplicateFloors: true });
+    if (linear.error) throw new Error(linear.error);
+    const verifyMessage = verifyNgaLinearization(linear, run.blocks);
+    if (verifyMessage) throw new Error(verifyMessage);
+    const style = state.project.theme?.style || "novel";
+    const candidateResult = buildNgaLinkCandidate(linear, style, fallbackTitle);
+    if (candidateResult.error) throw new Error(candidateResult.error);
+    const candidate = candidateResult.project;
+    const validation = validateProject(candidate);
+    if (!validation.ok) {
+      throw new Error(`导入候选项目校验未通过，当前项目未改动：${issueList(validation.errors, 3)}（共 ${validation.errors.length} 条）`);
+    }
+    if (run.cancelled) throw new NgaLinkCancelledError();
+    if (!askDiscardEdits("导入 NGA 链接")) throw new NgaLinkCancelledError("已取消导入，当前项目未改动。");
+    if (run.cancelled) throw new NgaLinkCancelledError();
+    if (!loadProject(candidate)) throw new Error("项目打开失败，当前项目未改动。");
+
+    run.succeeded = true;
+    const summary = `已导入 NGA 链接：${run.floors.length} 楼、${linear.assets.length} 张正文图（仅楼主）。`;
+    setNgaLinkProgress(`导入成功：${summary}`);
+    closeNgaLinkDialog({ cancelRunning: false });
+    toast(summary, "success");
+    if (run.skippedCount > 0) toast(`有 ${run.skippedCount} 楼未能识别楼层号或正文容器，未导入`, "warn");
+    if (run.collapsedCount > 0) toast(`有 ${run.collapsedCount} 处折叠内容未导入`, "warn");
+    const detectedTargets = collectNgaImageTargets();
+    if (detectedTargets.nodes.length > 0) {
+      // 只提示，不自动请求；用户必须亲自点「拉取正文图片」。
+      toast(`检测到 ${detectedTargets.nodes.length} 张正文图（${detectedTargets.urls.size} 个不同地址）`);
+    }
+  } catch (error) {
+    const cancelled = error instanceof NgaLinkCancelledError || run.cancelled || error?.name === "AbortError";
+    if (cancelled) {
+      const message = error instanceof NgaLinkCancelledError && error.message ? error.message : "已取消链接导入；当前项目未改动。";
+      setNgaLinkProgress(message);
+      toast(message, "info");
+    } else {
+      const message = error?.message || String(error);
+      setNgaLinkProgress(`导入失败：${message}`, { error: true });
+      toast(`链接导入失败：${message}`, "error");
+    }
+  } finally {
+    if (!run.succeeded && run.jobId) void sendNgaLinkCancel(run.jobId);
+    if (activeNgaLinkRun === run) activeNgaLinkRun = null;
+    setNgaLinkBusy(false);
+  }
+}
+
+async function startNgaLinkImportFromDialog() {
+  if (activeNgaLinkRun) {
+    toast("已有一个链接导入任务在进行，请等待完成或先取消。", "warn");
+    return;
+  }
+  const dialog = $("#linkImportDialog");
+  if (!dialog || dialog.hidden) return;
+  const link = parseNgaLink($("#linkImportUrl")?.value || "");
+  if (!link.ok) {
+    setNgaLinkProgress(`链接无效：${link.error}`, { error: true });
+    return;
+  }
+  const range = validateNgaRange(
+    readNgaLinkPageField($("#linkImportStartPage")?.value),
+    readNgaLinkPageField($("#linkImportEndPage")?.value)
+  );
+  if (!range.ok) {
+    setNgaLinkProgress(`页码范围无效：${range.error}`, { error: true });
+    return;
+  }
+  await runNgaLinkImport(link, range);
+}
+
+async function handleNgaBrowserOpenClick() {
+  if (activeNgaLinkRun) return;
+  setNgaLinkBrowserStatus("正在打开骰幕专用登录浏览器……");
+  try {
+    const data = await ngaLinkPostJson("browser/open", {});
+    const message = data.message || "专用登录浏览器已打开，请在该窗口手动登录 NGA。";
+    setNgaLinkBrowserStatus(message);
+    toast(message, "info");
+  } catch (error) {
+    const message = error?.message || "未知错误";
+    setNgaLinkBrowserStatus(`打开专用登录浏览器失败：${message}`, { error: true });
+    toast(`打开专用登录浏览器失败：${message}`, "error");
+  }
+}
+
+async function handleNgaBrowserClearClick() {
+  if (activeNgaLinkRun) return;
+  if (!window.confirm("退出并清除登录会关闭骰幕专用登录浏览器，并只删除骰幕专用登录资料目录（%LOCALAPPDATA%\\骰幕\\nga-browser-profile）。\n\n其它目录、其它浏览器和当前项目都不会受影响。继续吗？")) return;
+  setNgaLinkBrowserStatus("正在退出专用登录浏览器并清除专用登录资料……");
+  try {
+    const data = await ngaLinkPostJson("browser/clear", {});
+    const message = data.message || "已退出专用登录浏览器并清除专用登录资料。";
+    setNgaLinkBrowserStatus(message);
+    toast(message, "info");
+  } catch (error) {
+    const message = error?.message || "未知错误";
+    setNgaLinkBrowserStatus(`退出并清除登录失败：${message}`, { error: true });
+    toast(`退出并清除登录失败：${message}`, "error");
+  }
+}
+
 function rollFormulaHtml(node) {
   const r = node.roll;
   if (!r) return "";
@@ -2326,6 +2737,23 @@ function bindEvents() {
   sourceInput.addEventListener("input", updateSourceCount);
   $("#parseButton").addEventListener("click", () => splitSource(sourceInput.value));
   $("#importButton").addEventListener("click", () => $("#fileInput").click());
+  $("#linkImportButton").addEventListener("click", openNgaLinkDialog);
+  $("#linkImportCloseButton").addEventListener("click", () => closeNgaLinkDialog());
+  $("#linkImportSubmitButton").addEventListener("click", () => { void startNgaLinkImportFromDialog(); });
+  $("#linkImportCancelButton").addEventListener("click", () => {
+    if (activeNgaLinkRun) cancelNgaLinkRun();
+    else closeNgaLinkDialog();
+  });
+  $("#ngaBrowserOpenButton").addEventListener("click", () => { void handleNgaBrowserOpenClick(); });
+  $("#ngaBrowserClearButton").addEventListener("click", () => { void handleNgaBrowserClearClick(); });
+  $("#linkImportUrl").addEventListener("input", handleNgaLinkUrlChanged);
+  $("#linkImportUrl").addEventListener("change", handleNgaLinkUrlChanged);
+  for (const id of ["#linkImportStartPage", "#linkImportEndPage"]) {
+    $(id).addEventListener("input", (event) => { delete event.target.dataset.autofilled; });
+  }
+  $("#linkImportDialog").addEventListener("pointerdown", (event) => {
+    if (event.target === $("#linkImportDialog")) closeNgaLinkDialog();
+  });
   $("#fileInput").addEventListener("change", async (event) => {
     const file = event.target.files?.[0];
     event.target.value = "";
@@ -2608,6 +3036,13 @@ function bindEvents() {
   window.addEventListener("keydown", (event) => {
     if (!$("#exportModal").hidden) {
       if (event.key === "Escape") closeExportModal();
+      return;
+    }
+    if (!$("#linkImportDialog").hidden) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeNgaLinkDialog();
+      }
       return;
     }
     const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
