@@ -48,6 +48,7 @@
 | W7c | 重拆保留图片 src 元信息（R1 回归修复） | W7a、W7b | 已完成（2026-12-17，M4 通过） |
 | R2a | 坏项目全量校验与加载事务（数据安全） | W7c（R1 已通过） | 已完成（2026-12-17 晚，M4 通过） |
 | R2b | 自动保存失败可感知 + 图片解码失败状态 | R2a | 已完成（2026-12-17 晚，M4 通过） |
+| W4b | HTML 线性化 origin.offset 去字符串搜索（契约正确性小修） | W4R、R2b | 已展开，待派发（2026-12-17 晚） |
 | W8 | 链接取页（参考） | W4 | 纲要 |
 | W9 | 书签脚本（参考） | W4 | 纲要 |
 | M1 系列 | 解析器规则扩展 | 需要真实样本 | 暂缓 |
@@ -761,6 +762,53 @@ const result = await page.evaluate(async ({ origin, html }) => {
 **验证（规划方最终工作树实跑）**：两文件 `node --check` 0；`npm test` **37/37**；`check:ui` **37/37**；`--import` **48/48**；补丁后 `--export` **22/22**（日志 `D:\DSworkspace\.tmp-tests\r2b-review-export2.log`，导出物已自动清理）。独立临时探针（不入库）：setItem 配额失败时点「保存项目」仍下载 `雾港夜班邮局-骰幕项目.json`；同状态点导出 #exportStart 仍调用 fetch('/api/export')（stub 回错，不被本地存储阻断）；新 context 的 getItem 也抛错时回退示例、toast+status is-error、pageerror 0。
 
 **M4 非阻塞（未做）**：① `saveLocalNow` 成功路径现在无条件把 #saveStatus 写为自动保存时间，点“保存项目”后「已恢复上次…」会变成自动保存，可把写时间戳留在 scheduleSave；② `.is-broken` 定义在 `.is-active` 后，同时存在时选中高亮被盖；③ 手动绑定坏图先弹「已绑定」再弹「无法显示」，可改到 decode 成功后 toast；④ 备份键只留最新一份、不清理，大坏档会双倍占 localStorage（备份失败文案已如实降级），可后续加下载/清理；⑤ catch 在导出弹窗关闭时仍更新隐藏 intro DOM（无害）。前轮 R2a 非阻塞（原始存档时效）已由本轮备份键处理；其余未做。
+
+---
+
+## W4b origin.offset 去字符串搜索（HTML 线性化契约修正）
+
+**目标**：`linearize(blocks, floors)` 的 `assets[i].origin.offset` 必须是该图片**真正生成的** `{{img:NNN}}` 在 `text` 里的起始偏移。当前用 `text.indexOf`，正文里若有字面 `{{img:001}}` 就会指到假占位；行内图和独立图都要修。只修契约正确性：没有运行时消费者依赖 `origin`，不改 text / floors 的拼接口径、不改 app / renderer / 解析，不新增依赖，不带 `roll.options` 等其他非阻塞项。
+
+**基线（2026-12-17 晚，HEAD `ea00956`，工作树干净）**：`npm test` 37/37、`check:ui` 37/37、`--import` 48/48、`--export` 22/22（R2b 后实跑；环境同前：mcp__python__run_code subprocess + `TEMP/TMP/TMPDIR=D:\DSworkspace\.tmp-tests`，`--export` 约 4 分钟）。
+
+**问题实证（M4 与规划方分别复现）**：
+- 独立图：blocks 有含字面 `{{img:001}}` / `{{img:002}}` 的文字块，后接两张独立图；`text="正文里提到字面 {{img:001}} 与 {{img:002}}，不是图片\n{{img:001}}\n{{img:002}}\n\n第二楼也提到 {{img:001}}\n{{img:003}}"`，当前 asset 001/002 的 offset 是 8/22（指到文字里的字面量），真占位起点是 39/51；003 对是靠巧合。
+- 行内图同样中招：同块内有字面 `{{img:001}}` 再有真行内图，`text="开头字面 {{img:001}} 然后真图 {{img:001}} 结尾"` 时 offset 指到第一个（字面），不是真插入的那个。**不能只把搜索范围缩到所属文本块**。
+- 必须保持的现有行为：无块楼层零宽回填；楼层之间 `\n\n` 归前楼层；重复 `data-floor` 时块进**第一个** slot，第二个 meta 保持零宽（M4 实测`1:0-43 / 2:43-43 / 1:43-43 / 3:43-57`）；floor 不在 floors 元信息里的孤儿图片块 offset 保持 **-1**（不要改成 null）。
+
+**M4 已审方向（2026-12-17 晚会话回信）**：编号 W4b 合适；范围同意。必须项：独立图走结构化计算不做字符串搜索；行内图在 `emitBlock` 为 inline 图片块记录可选 `textOffset`（占位符在最终折叠后所属文本块文本中的位置），`linearize` 优先用它，缺失时回退所属文本块内 `indexOf`；孤儿 offset -1；不改 text 拼接口径；把 `docs/DATA-CONTRACT.md` 加进允许文件写清 offset 语义；单测建议 6–8 条（至少覆盖下面 8 类），`--import` 加 1 条集成断言。
+
+**允许改动**：`src/core/html-blocks.js`、新建 `tests/html-blocks.test.mjs`、`scripts/check-ui.mjs`、`docs/DATA-CONTRACT.md`。不改 app.js / renderer / server / 旧测试，不新增依赖。
+
+**步骤**
+
+1. **`emitBlock` 的行内图位置**（`src/core/html-blocks.js` 约 68–87）：
+   - 行内图片块新增可选字段 `textOffset`（number，占位符在最终 `folded.join("\n")` 的该文本块字符串中的起始下标）。不要用哨兵字符串方案；用折叠长度算术：在某段当前前缀后插入 `placeholder` 时，`posInSeg = fold(当前段前缀 + placeholder).length - placeholder.length`（占位符不含空白，后续追加文字不会改它前面的折叠长度）。
+   - 记录该占位符在 `segments` 中的原始段下标；做完 `folded = segments.map(fold)` 与首尾空段 shift/pop 后，按存活段累加 `folded[j].length + 1`（前导已删空段为 0 宽不贡献），再加 `posInSeg`，写入该 inline 图片块的 `textOffset`。`textOffset` 必须是相对**整块最终文本**（包括 `<br>` 产生的 `\n` 和中间空行），不能只算当前 `<br>` 段内偏移；field 为 0 也必须生效（不要用真值判断）。
+   - `blocks.push(textBlock)` 与 `blocks.push(...inlineBlocks)` 顺序/内容保持；不要改变最终 `text` 的逐字拼装（`fold`、去首尾空段、`join("\n")`、`br` 中间空行等）。
+2. **`linearize` 结构化算 offset**（约 150–223）：
+   - 构建 `linesBySlot` 时记录独立图片块所在行在 slot 的行下标、文本块行下标，以及每个 inline 图片块所属的文本块行（后随 inline 块沿用上一文本块；可按 slot 跟踪最后 text 行）。等 `starts[slot]` 算出后，预先算每 slot 每行的行内起点（前面各行长度 + 每个 `\n` 的 1）。独立图：`offset = starts[slot] + 该行行内起点`；不加任何字符串搜索。inline：`offset = starts[slot] + 所属文本块行内起点 + block.textOffset`。**floor 不在 floor 元信息（slot 不存在）一律 -1**；inline/textOffset 缺失或无效时，回退到所属文本块行内 `indexOf(placeholder)`（找不到也 -1），不要回退回全文搜索。
+   - 对 `block.inline !== true` 的图片按独立图走行偏移；重复 floor 用现有 `slotByIndex` 取第一个 slot 的语义；空楼层/尾随空楼层在 `starts` 回填后仍照旧。`text`、`floors`、`assets` 的字段顺序/内容/ID 生成/接口不变；不改 indexOf 之外的其它逻辑。
+   - 可以只加局部 map/小数组，不新建模块。请尽量保持 `linearize` 对直接手写 blocks（没有 `textOffset`）的兼容。
+3. **`docs/DATA-CONTRACT.md` §7**：写清 `assets[i].origin.offset` 的语义——独立图按该图所在行在楼内拼接文本的起点（等价于其 `{{img:NNN}}` 的起点）、行内图按所属文本块记录的占位符位置（`textOffset`）；floor 不在 floors 元信息中的孤儿图片块为 -1（不是 null）；`text` / floor 区间零点与衔接不变。可同时把旧的「W7b 已知边界（decode 失败保留绑定、导出到 renderer 才失败）」一行更新为 R2b 已处理（binding.broken）以免文档矛盾——这是附带文档澄清，不改代码。
+4. **`tests/html-blocks.test.mjs`（新文件，Node 无 DOM，直接 `import { linearize } from "../src/core/html-blocks.js"`）新增 8 条**（目标 `npm test` 37→45）：
+   - ① 独立图 + 同楼字面占位（你的例子）→ asset 001 指向真占位（不是字面，距 actual placeholder 相等）、text 串字面本身不变；
+   - ② 行内图 + 同块字面占位：手写 text block 含两次同一占位、inline image 块带 `textOffset`（取真占位位置，如 `text.lastIndexOf(...)`），linearize 必须用 textOffset 指到真占位；最好也测 `textOffset:0` 的行内图；
+   - ③ 跨楼重复字面（第二楼也写 `{{img:001}}`）→ 001 仍指向第一楼真占位；
+   - ④ 独立图 + 行内图混排 → 每个 asset 的 id 与 offset 一一对应；
+   - ⑤ 空楼层零宽 + 楼层间 `\n\n` 归前楼 → floor 区间与 offset 不串楼（断言具体 start/end）；
+   - ⑥ 重复 floor index → 块进第一个 slot、offset 正确、第二个 meta 零宽（用 M4 的 4 层 1/2/1/3 例或等价）；
+   - ⑦ 孤儿块（floor 不在 floors 元信息） → offset === -1（即使文本里有同 id 字面占位也不能指到它/或至少 -1）； floors 仍有此记录；
+   - ⑧ 无字面占位的普通独立图/行内图/多图回归 → offset 与 `text.indexOf` 结果一致（并在 `text.slice(offset, offset + placeholder.length)` 等于对应占位）。
+   尽量避免从实现函数内部取值当 expected（要写死可推导的 expected 数字或由输入明确推得）；不新增依赖。
+5. **`scripts/check-ui.mjs` 的 `--import` 块新增 1 条集成断言**（只加在 `withImport`/非 export 路径；预计 `--import` 48→49，`check:ui` 37 与 `--export` 22 不变）：用浏览器 `DOMParser` 真走 `extractBlocks(doc)` → `linearize(blocks, floors)`，HTML 里同时有（A）正文文字先出现字面 `{{img:001}}`、随后同一 `<p>` 里放一张真图 → 行内 id 001；（B）另一张独立图 → id 002；文字里再在别处写 `{{img:002}}` 字面。断言 001/002 的 `origin.offset` 都指向真正生成的占位（用 `text.lastIndexOf` 或明确算出的 expected），且不是前面的字面位置；可顺带断言 blocks 里 inline 块的 `textOffset` 是数字且位置正确（若 extractBlocks 返回的 blocks 可取）。断言名例「W4b 字面占位不会抢走真图的 origin.offset（含行内图）」。旧 HTML 夹具/断言原样不改。
+
+**验收**
+- `node --check src/core/html-blocks.js tests/html-blocks.test.mjs scripts/check-ui.mjs` → 0。
+- `npm test` → **45/45**（+8）；`node scripts/check-ui.mjs` → **37/37**；`--import` → **49/49**（+1）；`--export` → **22/22**（走全套，后台日志约 4 分钟）。必须真实四档；失败如实报，不放宽。
+- 独立复核：不带字面占位的旧 HTML 三条夹具与原结果完全一致；真实样本 17 张（全是独立图）仍 2298 字 / 17 assets，offset 各自 text 中真占位；`git status` 只含允许文件，页面错误 0。
+
+**完成定义**：独立图按行结构、行内图按 `textOffset` 算出真占位位置；字面占位不再抢 offset；孤儿 -1、空楼层零宽、重复 floor、`\n\n` 归属和 text 串全保持；文档写清；8 条单测 + 1 条 import 集成断言全过（45 / 37 / 49 / 22）。
 
 ---
 
