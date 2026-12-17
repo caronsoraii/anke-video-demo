@@ -46,6 +46,7 @@
 | W7a | 图片文件夹绑定与位置互跳（仍显示占位卡） | W3b、W4、W4R | 已完成（2026-12-17，M4 审阅通过） |
 | W7b | 真实图片预览与导出 | W7a | 已完成（2026-12-17，M4 复审通过） |
 | W7c | 重拆保留图片 src 元信息（R1 回归修复） | W7a、W7b | 已完成（2026-12-17，M4 通过） |
+| R2a | 坏项目全量校验与加载事务（数据安全） | W7c（R1 已通过） | 已展开，待派发（2026-12-17 晚） |
 | W8 | 链接取页（参考） | W4 | 纲要 |
 | W9 | 书签脚本（参考） | W4 | 纲要 |
 | M1 系列 | 解析器规则扩展 | 需要真实样本 | 暂缓 |
@@ -650,6 +651,60 @@ const result = await page.evaluate(async ({ origin, html }) => {
 
 **审阅记录与实施结果（2026-12-17）**：执行方只改 `src/web/app.js`（+8/-2）与 `scripts/check-ui.mjs`（+8）；`splitSource` 默认 `imageAssets=null`，null 继承当前 `state.project.assets`（在 loadProject 前取）；显式数组（含 []）只用该数组；`#parseButton` 继承，handleFile HTML 用 result.assets、TXT 显式 [] 不继承。新增 1 条断言（29/40/22；旧断言未改）。规划方真实样本复核：切前 80 行重拆 → 65 节点 / 9 image / 9 assets，**9 src 全部非空、9 imageMatchKey 全部非 null**、绑定 0 / 9；执行方另用自制夹具确认 TXT [] 不误继承、重拆前后四字段一致。**M4 通过，无必须项**：实测 assetId 取自占位符文本（乱序/中段/删行不改 id），按 id 继承不会错位；确认两调用点语义与白名单。
 **M4 非阻塞（未做）**：重拆后 loadProject 会清空 imageBindings（W7a 既有设计，改一个字也要重选 17 张图；以后可考虑 assetId+src 相同才保留绑定，另开单）；新断言只覆盖原样重拆，建议以后补「中段/删行 assetId 保持原文编号」语义锁；重复编号共享同一 src/绑定（合理，写入 DATA-CONTRACT）。
+
+---
+
+## R2a 坏项目校验与加载事务（数据安全）
+
+**目标**：项目 JSON 与浏览器自动保存存档在替换编辑器状态之前先做全量、只读的结构校验；硬错误一律拒绝，且当前项目 / 时间线 / 选中项 / 撤销重做 / 图片绑定 / localStorage 全部不动；软警告放行但必须提示用户。`loadProject` 先准备（校验 → normalize 副本 → deriveTimeline）后提交，提交阶段（含 renderAll）抛错时恢复旧 state 并重绘。只做数据安全，不改解析 / 渲染 / 导出规则，不新增依赖。
+
+**基线（2026-12-17 晚，HEAD `4016215`，工作树干净）**：`npm test` 25/25、`node scripts/check-ui.mjs` 29/29、`--import` 40/40、`--export` 22/22。测试环境：`mcp__python__run_code` 的 subprocess + `TEMP/TMP/TMPDIR=D:\DSworkspace\.tmp-tests`（`--export` 约 3 分钟，后台日志轮询）。
+
+**M4 已审方向（2026-12-17 晚会话回信）**：先 R2a 后 R2b；**origin.offset 与 binding.broken 不并入本单**（分别另起小单 / R2b）。校验分硬错误 / 软警告两级，原则是「只硬拦会崩溃或静默错乱；证据 / 可空字段问题放行并提示」。现有 `loadProject` 先 revoke 绑定再换 state，**绑定清理这类不可逆副作用必须后移到提交成功阶段**。`loadProject` 还被 `splitSource`、`sampleButton`、`handleProjectFile` 三处调用，语义变化影响它们全部。
+
+**允许改动**：`src/web/app.js`、新建 `src/core/project-validation.mjs`、新建 `tests/project-validation.test.mjs`、`scripts/check-ui.mjs`。不改 parser / timeline / renderer / html-blocks / image-bindings / server / 其它旧测试，不新增依赖，不顺手重构。
+
+**步骤**
+
+1. **新建 `src/core/project-validation.mjs`**，导出纯函数 `validateProject(project)` → `{ ok, errors, warnings }`；`errors` / `warnings` 每项 `{ path, message }`，message 用中文；`ok === (errors.length === 0)`；path 用 `nodes[3].roll.notation` 这种风格。**不得修改入参**（不要靠 normalize、不排序数组、不改删字段）。
+   - **硬错误（任一 → ok false；每类都给 path）**：
+     - 顶层非普通对象；`schema !== "dice-reel.project/0.1"`；`nodes` 非数组。
+     - `source` 缺失 / 非对象 / `source.text` 非字符串。
+     - `nodes[i]` 非普通对象；`id` 缺失 / 非字符串 / 空串；**重复 id**（后出现者也要报）；`kind` 缺失 / 非字符串 / 不在 `{narrative, dialogue, choiceRoll, checkRoll, valueRoll, aside, image}`。
+     - `text` 非字符串；`raw` 非字符串；`sourceStart` / `sourceEnd` 不是有限数字，或 `start < 0`、`start > end`、`end > source.text.length`。
+     - `roll` 既不是 null 也不是对象（**字段缺失也算硬错误**）；roll 是对象时 `roll.notation` 非字符串（空串也报）、`roll.sides` 非有限数字、`roll.check` 既非 null/undefined 又非对象。
+     - `assets` 存在时不是数组，或元素不是对象。
+     - 防 `normalizeProject` / 后续保存当场崩的顶层类型：`theme`、`cover`、`export` 存在时必须是普通对象；`warnings` 存在时必须是数组；`title`、`subtitle` 存在时必须是字符串；`meta` 存在时是对象。
+   - **软警告（不影响 ok、不阻断）**：
+     - `raw !== source.text.slice(sourceStart, sourceEnd)`：**只警告不拒绝**（人工改过 source.text / JSON 的合法项目要能打开；message 说明「原文锚点对不上，可能定位不准」）。
+     - `kind` 与 `roll` 不匹配（有对象 roll 的应限于 `choiceRoll` / `checkRoll` / `valueRoll`；这三种没有对象 roll 也 warn）；roll 证据字段缺失（按 kind 的 `options` / `rawValue` / `total` / `modifier` / `status` / `chosen` 等应有而没有）——只 warn、不补值。
+     - 未知顶层字段（前向兼容，只 warn；已知顶层：schema,title,subtitle,cover,source,theme,export,nodes,warnings,assets,meta）。
+     - 缺 `assets`：只在 nodes 里确有 `kind === "image"` 时 warn（纯文本项目不刷提示）。
+     - 其它「能跑但证据 / 契约不一致」的只 warn，不加硬拦。**不把 warning 写回 project**，不改 normalize 现有行为。
+
+2. **`loadProject`（app.js:145-169）改为先准备后提交的事务**：
+   - 准备：`validateProject(project)`；有 errors → toast 可读错误（列前几条 + 总条数）并 `return false`，**任何 state 都不改**；然后对 `structuredClone(project)` 调 `normalizeProject`，再 `deriveTimeline`；这两步抛错同样 toast、return false、旧 state 不动。成功才进入提交。
+   - **不可逆副作用后移**：现在函数开头的 `URL.revokeObjectURL` + `imageBindings.clear()` + `imageElements.clear()` + `bindingTargetId = null` 移到「新状态已经成功渲染」之后；成功后替换 state 的 project / timeline、清 undo / redo 等。失败或提交中抛错时，旧绑定与旧 blob URL 必须仍在、页面仍能画旧项目。
+   - **提交阶段（含 `renderAll()` / `drawNow()`）若抛错**：catch，恢复提交前保存的旧引用 / 值（至少 `state.project`、`state.timeline`、`selectedId`、`currentShotId`、`time`、`undoStack`、`redoStack`、`dirtyEdits`、`lastEditKey`、`lastEditTime`、`imageBindings`、`imageElements`、`bindingTargetId`），重新 `renderAll()` 重绘旧画面，并 toast 可读错误；失败不 `scheduleSave()`。成功路径才 `scheduleSave()` 并 revoke 旧绑定。
+   - 成功时若 validate 有 warnings → 一条可读 toast（列前几条 + 总数）；不要把同一校验 toast 重复多次。返回 true / false；`splitSource` / `sampleButton` / `handleProjectFile` 三个调用点按返回值决定是否继续报「成功」。保留 `preserveHistory` 语义。
+3. **`handleProjectFile`（app.js:974-998）**：解析 JSON 后先 `validateProject`，**在 `askDiscardEdits` 之前**：errors → toast（列前 3 条 + 总条数 +「当前项目未改动」或等价语义），直接 return；当前项目 / localStorage / 绑定 / 选中均不改。通过才 askDiscardEdits → loadProject。成功后的旧 toast 保留；warnings 要有单独的可见提示。JSON 解析失败 / 空 / 超过 12 MB / 非项目文件的旧文案与行为保持兼容。
+4. **`loadSaved`（app.js:104-114）与 `init`（1479-1500）**：读出 raw 后 `JSON.parse` + `validateProject`；无效不能恢复（回退示例）、**不能清空或覆盖 localStorage 原始值**，页面要显示可读提示（例如「本地存档有问题，已载入示例；原始存档仍保留。」）；合法但有 warnings 也 toast 提示。可加「下载原始存档」入口但非必须，别扩范围。成功恢复及「已恢复上次保存在这台电脑的浏览器项目」状态保持。
+5. **`scripts/check-ui.mjs` 新增 4 条断言**（放在 `if (!withExport)` 内，默认与 `--import` 都跑；预计 `check:ui` 29→33、`--import` 40→44、`--export` 22 不变。别改旧断言、别加进 `--export` 分支）：
+   - **A（W1 块「打开后的项目与上传的 JSON 逐字段相同」之后）**：`const warningProject = structuredClone(savedProject); warningProject.futureField = { note: "前向兼容" };` 上传 → 等约 500 ms → 断言能打开（标题 / `#sourceInput` 符合）且 `#toastStack` 出现软警告（含「提示」与触发字段名最好）；不要期待被拒绝。断言名例「R2a 软警告项目可以正常打开并给出提示」。之后可按需重新打开正常 `savedProject` 复原。
+   - **B（W7a「本地绑定只在当前页面会话…」之后、`if (!withExport)` 块内即将离开这个块的 `beforeImage = await hashCanvas()` 之前）**：此时项目带 2 张绑定与 assets。`const badProject = structuredClone(boundStored); badProject.nodes[0].kind = "坏类型";` 记下上传前 sourceInput / localStorage / shot 数 / `#imageBindCount` / 缩略图数，用 `#projectInput` 上传 badProject.json，等 500 ms → 断言 `#toastStack` 含错误与错误路径（如 `nodes[0].kind`）；**上传前后 sourceInput、localStorage 字符串、.shot-card 数、#imageBindCount、.image-bind-thumb 数全相同**；不新增页面错误。断言名例「R2a 上传含坏节点的项目被拒且当前项目、时间线、绑定、本地存储均不变」。
+   - **C（W1 软警告之后）**：一次性 Canvas `fillRect` 抛错测事务回滚：包一次 `CanvasRenderingContext2D.prototype.fillRect`（保住原方法），置 `window.__throwInRender = true`；上传一份字段合法但 title 与当前不同的项目（可改 savedProject.title），等待 → 提交时 render 抛错被 catch，应 toast 可读失败，随后旧项目仍在（sourceInput / localStorage / 标题 / shot 数与抛错前相同）；恢复 fillRect。断言名例「R2a 提交渲染抛错时回滚旧项目并重新绘制」。若渲染路径没调用 fillRect，改用确实会调用的 Canvas 方法（fillText / beginPath 等），但不能放宽「回滚」验收。
+   - **D（所有主流程断言之后、最终「整个回归期间页面无脚本错误」之前）**：**新的 browser context** + `addInitScript` 在页面脚本前写入坏存档（可基于 `savedProject` 将某个 node.kind 改坏，JSON 字符串存变量）；`goto(origin + "/")` → 断言回退示例（`#sourceInput` 含「雾港的雨」/可见 demo 画面）、`#toastStack` 出现本地存档问题提示、`localStorage.getItem(...)` 仍逐字等于坏 raw 没被清空或覆盖；该新 page 也挂 pageerror 收集并确认 0 错误。随后 close context，不影响 main page。断言名例「R2a 启动时遇坏存档不恢复、不覆盖并提示用户」。
+   - 断言顺序 / 选择器可按实现微调，但必须保留四类事实：拒坏不改 state、软警告能加载且有提示、坏存档保留、提交渲染抛错能回滚；条数若变化如实汇报。
+6. **`tests/project-validation.test.mjs`**：新增 12 条测试（`npm test` 25→37），至少覆盖：合法 `parseSource` 项目通过；旧项目缺 `assets` 通过；顶层 / schema / nodes 非法；node 非对象 / 缺 id / 重复 id / 未知 kind；text / source 类型错；锚点非法 / 越界；roll 非对象 / notation 非字符串 / sides 非有限 / check 非对象；assets 非数组 / 元素非对象；软警告 `raw` 不等 slice 仍 ok 且有 path；未知顶层字段 / 缺 assets / kind-roll 不匹配警告；`validateProject` 不 mutate 入参（深拷贝前后相同 + 冻结入参也不抛，或 deep freeze）。另要覆盖 `valueRoll`、`image` 等合法 kind 的通过（用 parse 项目或手写均可）。
+
+**验收**
+- `node --check src/web/app.js src/core/project-validation.mjs tests/project-validation.test.mjs scripts/check-ui.mjs` → 0。
+- `npm test` → **37/37**（新增 12 条）。
+- 官方三档：`node scripts/check-ui.mjs` → **33/33**；`--import` → **44/44**；`--export` → **22/22**（export 约 3 分钟，用后台日志）。用上面的 `mcp__python__run_code` + TEMP 环境实跑；如某条因真实环境差异失败要如实报。
+- 独立核对：`git diff --name-only` 只含允许文件；旧 W1 两条「打开项目」断言与 W7c「手动重拆保留 src」断言仍通过；旧页面不出现新脚本错误。
+- 不修 origin.offset、不改 binding.broken、不改 DOM 文案以外的既有 UI 行为、不新增依赖、不重渲染成片。
+
+**完成定义**：校验模块纯函数且硬错误 / 软警告分流按上面执行；`loadProject` 先准备后提交、不可逆副作用后移、提交抛错能回滚；坏项目（文件与本地存档）不改当前项目 / 不清空原值并给出可读提示；三档回归通过（33 / 44 / 22），新增断言与 12 条单测覆盖上述事实。
 
 ---
 
